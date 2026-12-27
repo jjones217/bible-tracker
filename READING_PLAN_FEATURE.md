@@ -33,7 +33,12 @@ The user picks one when creating the plan and can change it later.
 - Dates are the user's local calendar dates (`YYYY-MM-DD`), not UTC timestamps.
 - **Today's list is based on what was unread at the start of today.** A chapter finished today stays on the list, checked. Finishing today's chapters must not pull in more.
 - Day groups split the chapters evenly. For `n` chapters over `D` days, day `d` (from 0) gets items `floor(d*n/D)` up to `floor((d+1)*n/D)`.
-- Recalculate: split what was unread at the start of today over the days left, separately for each track. With `d` = days from the plan's start date to the day being scheduled, `r` = chapters left in the track at the start of that day, and `L` = days left counting that day, the day gets `floor((d+1)*r/L) - floor(d*r/L)` chapters. Later days are simulated the same way for the full schedule. A day can be empty.
+- Recalculate replays each track's history from its done dates:
+  - `D` = days in the plan, `d` = day index from the start date. The first split starts at day 0 with all chapters not read before the start date, and rounds down.
+  - A split from day `s` with `n` chapters expects `round((d - s) * n / (D - s))` of them read before day `d`, where `round` is down or up as the split says.
+  - For each day after the start, up to and including today, compare the chapters left at the start of that day with what the split expects. If they match, keep the split. If not, start a new split from that day with the chapters left, rounding up if behind and down if ahead.
+  - Today and later days get their chapters from the current split, taking unread chapters in order. A day can be empty.
+  - A split that rounds up finishes a track with fewer chapters than days before the end date.
 - Recalculate after the finish date has passed: ask the user for a new finish date.
 - Shift: today is the first day group that was unfinished at the start of today.
 - Overdue: today is every chapter due today or earlier that was unread at the start of today.
@@ -50,9 +55,19 @@ The user picks one when creating the plan and can change it later.
 ## Syncing with the tracker
 
 - Checking a chapter off in the active plan adds 1 to its read count and updates its timestamp. Unchecking takes that read back off.
-- Marking a chapter in the main list checks it off in the plan **if and only if the plan is active** and contains it. Unmarking it there unchecks it, under the same condition.
+- Marking a chapter in the main list checks it off in the plan **if and only if the plan is active** and contains it.
+- When a chapter is checked in a plan, its read count after that check is stored in the plan's `reads` map. Unmarking in the main list unchecks the active plan only if the new count is below the stored count. With no stored count, the plan stays checked. Unchecking removes the stored count.
+- Reset All removes every plan's `reads` map and leaves `done` alone. The reset dialog says plans keep their checkmarks.
 - Marking a chapter that's already checked in the plan only adds to the read count.
 - Paused, finished and deleted plans never change from tracker activity.
+
+## Live data and saving
+
+- `reading`, `chapterTimestamps` and `plans` are followed with listeners, so changes from other devices show up.
+- Nothing can be saved until all three have loaded. Listeners stop and data clears when the account changes. A load that errors, or takes more than 10 seconds, shows the retry screen.
+- A save the server refuses is undone on screen, and a message says so.
+- A save unconfirmed for 2 seconds shows a notice to keep the app open. Pending state is dropped on account change.
+- Counts are saved as values, so if two devices change one chapter while either is offline, the last write wins.
 
 ## Plan status
 
@@ -74,11 +89,12 @@ The user picks one when creating the plan and can change it later.
   startDate, endDate, pausedOn,
   tracks: [["Genesis:1", ...], ...],   // pace and preset
   days: [["John:1", "John:2"], ...],   // custom only
-  done: { "John:1": "2027-01-05" }
+  done: { "John:1": "2027-01-05" },
+  reads: { "John:1": 2 }
 }
 ```
 
-Daily assignments are calculated, not stored, except for custom plans. Firebase drops empty arrays and objects, so handle a missing `done` and empty custom days when reading.
+Daily assignments are calculated, not stored, except for custom plans. Firebase drops empty arrays and objects, so handle a missing `done` or `reads` and empty custom days when reading.
 
 ## Screens
 

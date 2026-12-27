@@ -135,30 +135,52 @@ function addTo(byDate, date, chapters) {
 // Each builder returns { today, schedule, lastDate } for a plan with unchecked chapters.
 // `unread` means unread at the start of today.
 
+// How many of a track's chapters a Recalculate plan expects to have been read
+// before each day. The plan's history is replayed from its done dates: a split
+// lasts while reading matches it, and a new one starts on any day it doesn't.
+function recalculateSplit(plan, pending, days, todayIndex) {
+  const done = plan.done || {};
+  const readOn = pending.filter((c) => done[c]).map((c) => daysBetween(plan.startDate, done[c])).sort((a, b) => a - b);
+  let split = { s: 0, n: pending.length, round: Math.floor };
+  const expected = (d) => split.round(((d - split.s) * split.n) / (days - split.s));
+  let read = 0;
+  for (let d = 1; d <= todayIndex; d++) {
+    while (read < readOn.length && readOn[read] < d) read++;
+    const left = pending.length - read;
+    const expectedLeft = split.n - expected(d);
+    // Behind rounds up, ahead rounds down.
+    if (left !== expectedLeft) split = { s: d, n: left, round: left > expectedLeft ? Math.ceil : Math.floor };
+  }
+  return expected;
+}
+
 function recalculateView(plan, today, unread) {
   const done = plan.done || {};
-  const byDate = {};
-  // With no days left to spread over, chapters read today are history too.
-  const past = today > plan.endDate;
-  allChapters(plan).filter((c) => !unread(c) || (past && done[c])).forEach((c) => addTo(byDate, done[c], [c]));
-
+  const days = daysBetween(plan.startDate, plan.endDate) + 1;
   const from = later(today, plan.startDate);
-  const daysLeft = daysBetween(from, plan.endDate) + 1;
-  const remaining = Object.values(plan.tracks).map((t) => t.filter(unread));
+  const first = daysBetween(plan.startDate, from);
+  const past = today > plan.endDate;
+
+  // Chapters read before the start date are never part of the split.
+  const tracks = Object.values(plan.tracks).map((t) => t.filter((c) => !(done[c] < plan.startDate)));
+  const remaining = tracks.map((t) => t.filter(unread));
+  // With no days left to spread over, chapters read today are history too.
+  const scheduled = new Set(past ? [] : remaining.flat());
+
+  const byDate = {};
+  allChapters(plan).filter((c) => done[c] && !scheduled.has(c)).forEach((c) => addTo(byDate, done[c], [c]));
+
   let todayList = [];
   let lastDate = null;
-  const elapsed = daysBetween(plan.startDate, from);
-  // Later days are simulated as if each day before them is read on time.
-  for (let i = 0; i < daysLeft; i++) {
-    const d = elapsed + i;
-    const left = daysLeft - i;
-    const chapters = remaining.flatMap((t) =>
-      t.splice(0, Math.floor(((d + 1) * t.length) / left) - Math.floor((d * t.length) / left))
-    );
-    const date = addDays(from, i);
-    addTo(byDate, date, chapters);
-    if (chapters.length) lastDate = date;
-    if (date === today) todayList = chapters;
+  if (!past) {
+    const expected = tracks.map((t) => recalculateSplit(plan, t, days, first));
+    for (let d = first; d < days; d++) {
+      const chapters = remaining.flatMap((t, i) => t.splice(0, expected[i](d + 1) - expected[i](d)));
+      const date = addDays(plan.startDate, d);
+      addTo(byDate, date, chapters);
+      if (chapters.length) lastDate = date;
+      if (date === today) todayList = chapters;
+    }
   }
   return { today: todayList, schedule: toSchedule(byDate, done), lastDate };
 }

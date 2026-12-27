@@ -1,4 +1,4 @@
-import { markChapter, checkPlanChapter, changePlan, usablePlans } from "./planSync";
+import { markChapter, checkPlanChapter, changePlan, usablePlans, resetReading } from "./planSync";
 import { createPlan, pausePlan, resumePlan, reopenPlan } from "./planEngine";
 
 const TODAY = "2027-01-05";
@@ -18,7 +18,7 @@ const countAndTime = { "reading/Jonah/1": 1, "chapterTimestamps/Jonah/1": NOW };
 describe("active plan", () => {
   test("marking in the main list checks the chapter off, in one set of paths", () => {
     const result = mark(state(jonah()), 1);
-    expect(result.updates).toEqual({ ...countAndTime, "plans/p1/done/Jonah:1": TODAY });
+    expect(result.updates).toEqual({ ...countAndTime, "plans/p1/done/Jonah:1": TODAY, "plans/p1/reads/Jonah:1": 1 });
     expect(result.plans.p1.done).toEqual({ "Jonah:1": TODAY });
     expect(result.data.Jonah[1]).toBe(1);
   });
@@ -26,14 +26,15 @@ describe("active plan", () => {
   test("checking in the plan adds a read and a timestamp", () => {
     const result = tick(state(jonah(), { Jonah: { 1: 2 } }), true);
     expect(result.updates).toEqual({
-      "reading/Jonah/1": 3, "chapterTimestamps/Jonah/1": NOW, "plans/p1/done/Jonah:1": TODAY,
+      "reading/Jonah/1": 3, "chapterTimestamps/Jonah/1": NOW, "plans/p1/done/Jonah:1": TODAY, "plans/p1/reads/Jonah:1": 3,
     });
-    expect(result.timestamp).toBe(NOW);
   });
 
   test("the last chapter finishes the plan in the same write", () => {
     const plan = jonah({ done: { "Jonah:2": TODAY, "Jonah:3": TODAY, "Jonah:4": TODAY } });
-    const expected = { ...countAndTime, "plans/p1/done/Jonah:1": TODAY, "plans/p1/status": "finished" };
+    const expected = {
+      ...countAndTime, "plans/p1/done/Jonah:1": TODAY, "plans/p1/reads/Jonah:1": 1, "plans/p1/status": "finished",
+    };
     expect(mark(state(plan), 1).updates).toEqual(expected);
     expect(tick(state(plan), true).updates).toEqual(expected);
   });
@@ -78,14 +79,46 @@ describe("other sync cases", () => {
     expect(tick(state(plan), true)).toBeNull();
   });
 
-  test("unmarking in the main list unchecks the plan", () => {
-    const result = mark(state(jonah({ done: { "Jonah:1": TODAY } }), { Jonah: { 1: 2 } }), -1);
-    expect(result.updates).toEqual({ "reading/Jonah/1": 1, "plans/p1/done/Jonah:1": null });
+  const checked = { done: { "Jonah:1": TODAY }, reads: { "Jonah:1": 1 } };
+  const uncheckedPaths = { "plans/p1/done/Jonah:1": null, "plans/p1/reads/Jonah:1": null };
+  // Feeds one change into the next, as the database listeners do.
+  const after = (result) => ({ data: result.data, plans: result.plans });
+
+  test("unmarking the read that checked a chapter unchecks it", () => {
+    const result = mark(state(jonah(checked), { Jonah: { 1: 1 } }), -1);
+    expect(result.updates).toEqual({ "reading/Jonah/1": 0, ...uncheckedPaths });
   });
 
-  test("unchecking in the plan takes the read back off", () => {
-    const result = tick(state(jonah({ done: { "Jonah:1": TODAY } }), { Jonah: { 1: 2 } }), false);
-    expect(result.updates).toEqual({ "reading/Jonah/1": 1, "plans/p1/done/Jonah:1": null });
+  test("an accidental double tap can be undone without unchecking", () => {
+    const twice = mark(after(mark(state(jonah()), 1)), 1);
+    const undone = mark(after(twice), -1);
+    expect(undone.updates).toEqual({ "reading/Jonah/1": 1 });
+    expect(undone.plans.p1.done["Jonah:1"]).toBe(TODAY);
+    expect(mark(after(undone), -1).updates).toEqual({ "reading/Jonah/1": 0, ...uncheckedPaths });
+  });
+
+  test("a chapter read before the plan started", () => {
+    const marked = mark(state(jonah(), { Jonah: { 1: 2 } }), 1);
+    expect(marked.plans.p1.reads["Jonah:1"]).toBe(3);
+    expect(mark(after(marked), -1).updates).toEqual({ "reading/Jonah/1": 2, ...uncheckedPaths });
+  });
+
+  test("unmarking after a reset leaves the plan checked", () => {
+    const plans = { p1: jonah(checked), p2: jonah({ ...checked, status: "paused" }) };
+    expect(resetReading({}, plans)).toEqual({
+      reading: {}, chapterTimestamps: null, "plans/p1/reads": null, "plans/p2/reads": null,
+    });
+    const { reads, ...wiped } = plans.p1;
+    const marked = mark(state(wiped), 1);
+    expect(marked.updates).toEqual(countAndTime);
+    const unmarked = mark(after(marked), -1);
+    expect(unmarked.updates).toEqual({ "reading/Jonah/1": 0 });
+    expect(unmarked.plans.p1.done["Jonah:1"]).toBe(TODAY);
+  });
+
+  test("unchecking in the plan takes the read and the stored count off", () => {
+    const result = tick(state(jonah(checked), { Jonah: { 1: 2 } }), false);
+    expect(result.updates).toEqual({ "reading/Jonah/1": 1, ...uncheckedPaths });
   });
 
   test("unchecking after a reset doesn't go below zero", () => {

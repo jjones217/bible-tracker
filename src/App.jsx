@@ -1,14 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown, ChevronRight, BookOpen, RotateCcw, Award, LogOut } from "lucide-react";
 import { initializeApp } from "firebase/app";
-import { getDatabase, ref, get, update, push } from "firebase/database";
+import { getDatabase, ref, update, push } from "firebase/database";
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "firebase/auth";
 import { BIBLE_BOOKS } from "./bibleBooks";
 import { C } from "./theme";
 import {
   pausePlan, resumePlan, reopenPlan, finishPlan, setMissedDays, setFinishDate, getPlanState,
 } from "./planEngine";
-import { markChapter, checkPlanChapter, changePlan, usablePlans } from "./planSync";
+import { markChapter, checkPlanChapter, changePlan, usablePlans, resetReading } from "./planSync";
+import { listenToUser } from "./liveData";
 import { localToday, useToday } from "./useToday";
 import { Modal, NewFinishDate } from "./planUi";
 import TodayCard from "./TodayCard";
@@ -43,20 +44,21 @@ function initData() {
   return data;
 }
 
-// Loads throw on failure. An empty result means the read worked and nothing is stored.
-async function loadData(userId) {
-  const snapshot = await get(ref(database, "users/" + userId + "/reading"));
-  return snapshot.exists() ? snapshot.val() : initData();
-}
+// How each stored value becomes app state. Empty means the read worked and nothing is there.
+const SOURCES = {
+  reading: (value) => value || initData(),
+  chapterTimestamps: (value) => value || {},
+  plans: usablePlans,
+};
 
-async function loadChapterTimestamps(userId) {
-  const snapshot = await get(ref(database, "users/" + userId + "/chapterTimestamps"));
-  return snapshot.exists() ? snapshot.val() : {};
-}
+// A save still unconfirmed after this long is worth telling the user about.
+const UNSAVED_NOTICE_MS = 2000;
 
-async function loadPlans(userId) {
-  const snapshot = await get(ref(database, "users/" + userId + "/plans"));
-  return usablePlans(snapshot.val());
+const emptySession = (uid) => ({ uid, data: null, plans: {}, stop: null, timers: new Set(), late: new Set() });
+
+function endSession(session) {
+  session.stop?.();
+  session.timers.forEach(clearTimeout);
 }
 
 function getBookStats(data, bookName, totalChapters) {
@@ -213,6 +215,7 @@ export default function BibleTracker() {
   const [searchQuery, setSearchQuery] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [showReset, setShowReset] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [plans, setPlans] = useState({});
@@ -220,36 +223,41 @@ export default function BibleTracker() {
   const [resumeId, setResumeId] = useState(null);
   const today = useToday();
 
-  // Who is loaded, and their latest counts and plans. Replaced on every load, so anything
-  // still in flight for an earlier session can tell that it is stale.
-  const sessionRef = useRef({ uid: null, data: null, plans: {} });
+  // Who is loaded, and their latest counts and plans. Replaced on every load, so
+  // anything still in flight for an earlier session can tell that it is stale.
+  const sessionRef = useRef(emptySession(null));
 
   const startSession = useCallback((uid) => {
-    const session = { uid, data: null, plans: {} };
+    endSession(sessionRef.current);
+    const session = emptySession(uid);
     sessionRef.current = session;
     setData(null);
     setChapterTimestamps({});
-    setLoadError(false);
-    setSaveError(false);
-    setShowReset(false);
     setPlans({});
     setPlanScreen(null);
     setResumeId(null);
+    setLoadError(false);
+    setSaveError(false);
+    setUnsaved(false);
+    setShowReset(false);
     if (!uid) return;
 
-    Promise.all([loadData(uid), loadChapterTimestamps(uid), loadPlans(uid)])
-      .then(([d, ts, loadedPlans]) => {
+    session.stop = listenToUser(database, uid, SOURCES, {
+      onData: (values) => {
         if (sessionRef.current !== session) return;
-        session.data = d;
-        session.plans = loadedPlans;
-        setPlans(loadedPlans);
-        setData(d);
-        setChapterTimestamps(ts);
-      })
-      .catch((e) => {
-        console.error("Load failed:", e);
-        if (sessionRef.current === session) setLoadError(true);
-      });
+        session.data = values.reading;
+        session.plans = values.plans;
+        setData(values.reading);
+        setChapterTimestamps(values.chapterTimestamps);
+        setPlans(values.plans);
+      },
+      onFail: () => {
+        if (sessionRef.current !== session) return;
+        session.data = null;
+        setData(null);
+        setLoadError(true);
+      },
+    });
   }, []);
 
   useEffect(() => {
@@ -259,41 +267,43 @@ export default function BibleTracker() {
       startSession(currentUser ? currentUser.uid : null);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      endSession(sessionRef.current);
+    };
   }, [startSession]);
 
   // One multi-path write under the user, so related values succeed or fail together.
+  // The listeners show the change at once, and undo it if the server refuses it.
   const save = useCallback((session, updates) => {
+    const write = {};
+    const timer = setTimeout(() => {
+      session.late.add(write);
+      if (sessionRef.current === session) setUnsaved(true);
+    }, UNSAVED_NOTICE_MS);
+    session.timers.add(timer);
+
+    const settle = () => {
+      clearTimeout(timer);
+      session.timers.delete(timer);
+      session.late.delete(write);
+      if (sessionRef.current === session) setUnsaved(session.late.size > 0);
+    };
     const failed = (e) => {
+      settle();
       console.error("Save failed:", e);
       if (sessionRef.current === session) setSaveError(true);
     };
     try {
-      update(ref(database, "users/" + session.uid), updates).catch(failed);
+      update(ref(database, "users/" + session.uid), updates).then(settle, failed);
     } catch (e) {
       failed(e);
     }
   }, []);
 
-  // Shows a change from planSync and saves it in one write.
+  // Saves a change worked out by planSync.
   const commit = useCallback((session, result) => {
-    if (!result) return;
-    const { data: nextData, plans: nextPlans, timestamp, updates } = result;
-    if (nextData) {
-      session.data = nextData;
-      setData(nextData);
-    }
-    session.plans = nextPlans;
-    setPlans(nextPlans);
-    if (timestamp) {
-      Object.keys(updates)
-        .filter((path) => path.startsWith("chapterTimestamps/"))
-        .forEach((path) => {
-          const [, book, chapter] = path.split("/");
-          setChapterTimestamps((prev) => ({ ...prev, [book]: { ...prev[book], [chapter]: timestamp } }));
-        });
-    }
-    if (Object.keys(updates).length) save(session, updates);
+    if (result && Object.keys(result.updates).length) save(session, result.updates);
   }, [save]);
 
   const updateChapter = useCallback((bookName, chapter, delta) => {
@@ -351,11 +361,8 @@ export default function BibleTracker() {
     const session = sessionRef.current;
     if (!session.data) return;
 
-    session.data = initData();
-    setData(session.data);
-    setChapterTimestamps({});
     setShowReset(false);
-    save(session, { reading: session.data, chapterTimestamps: null });
+    save(session, resetReading(initData(), session.plans));
   };
 
   const handleSignOut = async () => {
@@ -413,17 +420,29 @@ export default function BibleTracker() {
         background: "radial-gradient(ellipse at 20% 50%, rgba(111,207,138,0.04) 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, rgba(45,122,74,0.06) 0%, transparent 50%), radial-gradient(ellipse at 50% 80%, rgba(111,207,138,0.03) 0%, transparent 50%)"
       }} />
 
-      {saveError && (
-        <div role="alert" style={{
-          position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 90, maxWidth: 440, margin: "0 auto",
-          background: "#3a1f1f", border: "1px solid " + C.resetBorder, borderRadius: 10,
-          padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
-          boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
-        }}>
-          <span style={{ fontSize: 13, color: C.resetText }}>A change didn&apos;t save. Reload to see what&apos;s stored.</span>
-          <button onClick={() => startSession(user.uid)} style={{ ...statusButtonStyle, color: C.resetText, border: "1px solid " + C.resetBorder }}>Reload</button>
-        </div>
-      )}
+      <div style={{
+        position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 90, maxWidth: 440, margin: "0 auto",
+        display: "flex", flexDirection: "column", gap: 8,
+      }}>
+        {unsaved && (
+          <div role="status" style={{
+            background: "#33290f", border: "1px solid rgba(212,169,74,0.5)", borderRadius: 10,
+            padding: "12px 16px", fontSize: 13, color: C.ntBadgeText, boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
+          }}>
+            Changes aren&apos;t saved yet. Keep the app open.
+          </div>
+        )}
+        {saveError && (
+          <div role="alert" style={{
+            background: "#3a1f1f", border: "1px solid " + C.resetBorder, borderRadius: 10,
+            padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+            boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
+          }}>
+            <span style={{ fontSize: 13, color: C.resetText }}>A change didn&apos;t save, so it was undone.</span>
+            <button onClick={() => setSaveError(false)} style={{ ...statusButtonStyle, color: C.resetText, border: "1px solid " + C.resetBorder }}>Dismiss</button>
+          </div>
+        )}
+      </div>
 
       <div style={{ position: "relative", zIndex: 1, maxWidth: 680, margin: "0 auto", padding: "24px 16px 40px" }}>
 
@@ -611,7 +630,7 @@ export default function BibleTracker() {
             }} onClick={(e) => e.stopPropagation()}>
               <Award size={28} color={C.accent} style={{ marginBottom: 10 }} />
               <div style={{ fontSize: 16, color: C.accent, marginBottom: 8, fontWeight: 400 }}>Reset All Progress?</div>
-              <div style={{ fontSize: 13, color: C.textMid, marginBottom: 18 }}>This will clear all your reading history. This action cannot be undone.</div>
+              <div style={{ fontSize: 13, color: C.textMid, marginBottom: 18 }}>This will clear all your reading history. Reading plans keep their checkmarks. This action cannot be undone.</div>
               <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                 <button onClick={() => setShowReset(false)} style={{
                   background: "transparent", border: "1px solid " + C.borderAccent, color: C.textMid,
@@ -771,7 +790,7 @@ export default function BibleTracker() {
         </div>
         </>)}
 
-        {resumeId && plans[resumeId] && (
+        {resumeId && plans[resumeId]?.status === "paused" && (
           <Modal title="Resume plan" onClose={() => setResumeId(null)}>
             <NewFinishDate plan={plans[resumeId]} today={today} action="Resume"
               onCancel={() => setResumeId(null)}

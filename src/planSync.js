@@ -35,13 +35,15 @@ function planUpdates(planId, before, after) {
   if (!before) return { [root]: after };
   const updates = {};
   const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
-  ["done", "tracks", "days"].forEach((f) => fields.delete(f));
+  ["done", "reads", "tracks", "days"].forEach((f) => fields.delete(f));
   fields.forEach((f) => {
     if (before[f] !== after[f]) updates[root + "/" + f] = after[f] ?? null;
   });
-  const chapters = new Set([...Object.keys(before.done || {}), ...Object.keys(after.done || {})]);
-  chapters.forEach((c) => {
-    if (before.done?.[c] !== after.done?.[c]) updates[root + "/done/" + c] = after.done?.[c] ?? null;
+  ["done", "reads"].forEach((map) => {
+    const chapters = new Set([...Object.keys(before[map] || {}), ...Object.keys(after[map] || {})]);
+    chapters.forEach((c) => {
+      if (before[map]?.[c] !== after[map]?.[c]) updates[root + "/" + map + "/" + c] = after[map]?.[c] ?? null;
+    });
   });
   return updates;
 }
@@ -75,22 +77,25 @@ function changeCount(data, book, chapter, delta, now) {
   if (count === current) return { data, updates: {} };
 
   const updates = { ["reading/" + book + "/" + chapter]: count };
-  let timestamp;
-  if (delta > 0) {
-    timestamp = now;
-    updates["chapterTimestamps/" + book + "/" + chapter] = now;
-  }
-  return { data: { ...data, [book]: { ...data[book], [chapter]: count } }, updates, timestamp };
+  if (delta > 0) updates["chapterTimestamps/" + book + "/" + chapter] = now;
+  return { data: { ...data, [book]: { ...data[book], [chapter]: count } }, updates };
 }
 
+// `reads` remembers each chapter's read count as it was when the plan checked it.
 function withPlanChapter({ data, plans }, planId, id, checked, today, count) {
   const before = plans[planId];
-  const after = before && (checked ? checkChapter(before, id, today) : uncheckChapter(before, id));
+  let after = before && (checked ? checkChapter(before, id, today) : uncheckChapter(before, id));
+  if (after && Boolean(before.done?.[id]) !== Boolean(after.done[id])) {
+    const reads = { ...before.reads };
+    const [book, chapter] = splitChapterId(id);
+    if (checked) reads[id] = count.data[book][chapter];
+    else delete reads[id];
+    after = { ...after, reads };
+  }
   const changed = after ? planUpdates(planId, before, after) : {};
   return {
     data: count.data,
     plans: Object.keys(changed).length ? { ...plans, [planId]: after } : plans,
-    timestamp: count.timestamp,
     updates: { ...count.updates, ...changed },
   };
 }
@@ -99,7 +104,16 @@ function withPlanChapter({ data, plans }, planId, id, checked, today, count) {
 export function markChapter(state, book, chapter, delta, today, now) {
   const count = changeCount(state.data, book, chapter, delta, now);
   if (!Object.keys(count.updates).length) return null;
-  return withPlanChapter(state, activePlanId(state.plans), chapterId(book, chapter), delta > 0, today, count);
+  const planId = activePlanId(state.plans);
+  const id = chapterId(book, chapter);
+  if (delta < 0) {
+    // Only undoing the read that checked it unchecks the plan.
+    const stored = state.plans[planId]?.reads?.[id];
+    if (stored === undefined || count.data[book][chapter] >= stored) {
+      return { data: count.data, plans: state.plans, updates: count.updates };
+    }
+  }
+  return withPlanChapter(state, planId, id, delta > 0, today, count);
 }
 
 // A checkbox in the plan. Only the active plan can be changed this way.
@@ -110,4 +124,11 @@ export function checkPlanChapter(state, planId, id, checked, today, now) {
   const [book, chapter] = splitChapterId(id);
   const count = changeCount(state.data, book, chapter, checked ? 1 : -1, now);
   return withPlanChapter(state, planId, id, checked, today, count);
+}
+
+// Reset All. Plans keep their checkmarks but forget the read counts behind them.
+export function resetReading(emptyData, plans) {
+  const updates = { reading: emptyData, chapterTimestamps: null };
+  Object.keys(plans).forEach((id) => (updates["plans/" + id + "/reads"] = null));
+  return updates;
 }
