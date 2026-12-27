@@ -1,6 +1,6 @@
 # Reading plan feature
 
-Status: agreed design. Steps 1 (save fixes), 2 (scheduling engine) and 3 (pace plans) are built. Update the checklist at the bottom as steps land.
+Status: agreed design. Steps 1 (save fixes), 2 (scheduling engine), 3 (pace plans) and 4 (presets) are built. Update the checklist at the bottom as steps land.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Status: agreed design. Steps 1 (save fixes), 2 (scheduling engine) and 3 (pace p
 All types share one engine: an ordered list of chapters, split into day groups, plus a record of what's done.
 
 - **Pace**: a scope (whole Bible, OT, NT or chosen books) plus either a finish date or chapters per day.
-- **Preset**: a saved pace setup. Start with Bible in a year, NT in 90 days, and OT and NT side by side in a year. Side by side means two tracks, each split separately, with some of both each day where possible.
+- **Preset**: a saved pace setup. Start with Bible in a year, NT in 90 days, and OT and NT side by side in a year. Side by side means two tracks, each split separately, with some of both each day where possible. Presets are listed in `src/presets.js`; a preset's day count includes the start date, and a saved plan keeps its own chapters and dates.
 - **Custom**: the user assigns chapters to each day. A chapter can appear only once in a plan.
 
 A new plan is a fresh start. Every chapter in scope is assigned, even if already read.
@@ -100,7 +100,7 @@ Daily assignments are calculated, not stored, except for custom plans. Firebase 
 ## Screens
 
 1. **Today card** under Overall Progress: today's chapters, plan progress, projected finish.
-2. **Create flow**: pick a type, set options, preview the first week.
+2. **Create flow**: pick a preset or your own pace, set options, preview the first week. A preset allows changing the name, start date and missed-day option. Plans with two tracks label Old and New Testament reading on the Today card, preview and schedule.
 3. **Plan view**: full schedule, missed-day setting, pause or resume, delete.
 
 ## Fix first
@@ -122,7 +122,7 @@ These are existing bugs in `src/App.jsx` on `1.4-Adding-auth`.
 - [x] 1. Save fixes above
 - [x] 2. Scheduling engine in its own file, with tests (add a `test` script; `react-scripts test` is available)
 - [x] 3. Pace plans, tracker sync and the Today card
-- [ ] 4. Presets
+- [x] 4. Presets
 - [ ] 5. Custom day-by-day editor
 
 Do one step per session. Engine tests should cover each missed-day option, a finished day not refilling, a passed finish date, side by side tracks, pause and resume, and plans with more days than chapters.

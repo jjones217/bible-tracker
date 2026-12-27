@@ -4,6 +4,7 @@ import { getPlanState } from "./planEngine";
 import { activePlanId } from "./planSync";
 import {
   Button, ProgressBar, NewFinishDate, cardStyle, labelStyle, chapterLabel, formatDate, formatLongDate,
+  isSideBySide, testamentGroups,
 } from "./planUi";
 
 const note = { fontSize: 13, color: C.textMid, margin: "10px 0" };
@@ -38,6 +39,17 @@ function ActivePlan({ id, plan, today, actions }) {
   const state = useMemo(() => getPlanState(plan, today), [plan, today]);
   const allChecked = state.progress.done === state.progress.total;
 
+  const checkRow = ({ chapter, done }) => (
+    <label key={chapter} style={{
+      display: "flex", alignItems: "center", gap: 12, minHeight: 40, cursor: "pointer",
+      borderBottom: "1px solid " + C.borderDim,
+    }}>
+      <input type="checkbox" checked={done} onChange={() => actions.check(id, chapter, !done)}
+        style={{ width: 20, height: 20, flex: "none", accentColor: C.accentDim }} />
+      <span style={{ fontSize: 15, color: done ? C.accent : C.text }}>{chapterLabel(chapter)}</span>
+    </label>
+  );
+
   let body;
   if (allChecked) {
     body = (
@@ -63,16 +75,14 @@ function ActivePlan({ id, plan, today, actions }) {
   } else {
     body = (
       <div style={{ maxHeight: 320, overflowY: "auto", margin: "10px 0 14px" }}>
-        {state.today.map(({ chapter, done }) => (
-          <label key={chapter} style={{
-            display: "flex", alignItems: "center", gap: 12, minHeight: 40, cursor: "pointer",
-            borderBottom: "1px solid " + C.borderDim,
-          }}>
-            <input type="checkbox" checked={done} onChange={() => actions.check(id, chapter, !done)}
-              style={{ width: 20, height: 20, flex: "none", accentColor: C.accentDim }} />
-            <span style={{ fontSize: 15, color: done ? C.accent : C.text }}>{chapterLabel(chapter)}</span>
-          </label>
-        ))}
+        {isSideBySide(plan)
+          ? testamentGroups(state.today).map((g) => (
+            <div key={g.key} role="group" aria-label={g.label}>
+              <div style={{ ...labelStyle, fontSize: 11, marginTop: 10 }}>{g.label}</div>
+              {g.chapters.length ? g.chapters.map(checkRow) : <div style={{ ...note, color: C.textDim }}>Nothing today.</div>}
+            </div>
+          ))
+          : state.today.map(checkRow)}
       </div>
     );
   }
