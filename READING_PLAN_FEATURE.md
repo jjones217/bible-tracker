@@ -1,0 +1,98 @@
+# Reading plan feature
+
+Status: agreed design, nothing built yet. Update the checklist at the bottom as steps land.
+
+## Before you start
+
+- **Build on `1.4-Adding-auth`, not `main`.** That branch has Google sign-in and per-user data and is what production runs. `main` is one commit behind and has no login. PR #5 merges it into `main`. Don't merge reading plan work into `main` before that.
+- The app is Create React App, with everything in `src/App.jsx`. Data is in Firebase Realtime Database under `users/{uid}/reading` and `users/{uid}/chapterTimestamps`.
+- Put plan code in its own files. Match the existing look (the `C` color object, inline styles, Palatino).
+
+## Plan types
+
+All types share one engine: an ordered list of chapters, split into day groups, plus a record of what's done.
+
+- **Pace**: a scope (whole Bible, OT, NT or chosen books) plus either a finish date or chapters per day.
+- **Preset**: a saved pace setup. Start with Bible in a year, NT in 90 days, and OT and NT side by side in a year. Side by side means two tracks, each split separately, with some of both each day where possible.
+- **Custom**: the user assigns chapters to each day. A chapter can appear only once in a plan.
+
+A new plan is a fresh start. Every chapter in scope is assigned, even if already read.
+
+## Missed days
+
+The user picks one when creating the plan and can change it later.
+
+| Option | Behavior | Types |
+|---|---|---|
+| Recalculate | Finish date stays put. Remaining chapters are spread over the remaining days. | Pace, preset |
+| Shift | Day groups stay the same and move back. The finish date moves later. | All |
+| Overdue | Dates are fixed. Missed chapters pile up until read. | All |
+
+## Schedule rules
+
+- Dates are the user's local calendar dates (`YYYY-MM-DD`), not UTC timestamps.
+- **Today's list is based on what was unread at the start of today.** A chapter finished today stays on the list, checked. Finishing today's chapters must not pull in more.
+- Day groups split the chapters evenly. For `n` chapters over `D` days, day `d` (from 0) gets items `floor(d*n/D)` up to `floor((d+1)*n/D)`.
+- Recalculate: split what was unread at the start of today over the days left, counting today. Today gets the first group, rounded up so it's never empty.
+- Recalculate after the finish date has passed: ask the user for a new finish date.
+- Shift: today is the first day group that was unfinished at the start of today.
+- Overdue: today is every chapter due today or earlier that was unread at the start of today.
+- Before the start date, nothing is due. Reading ahead is allowed and counts.
+
+## Syncing with the tracker
+
+- Checking a chapter off in the active plan adds 1 to its read count and updates its timestamp. Unchecking takes that read back off.
+- Marking a chapter in the main list checks it off in the plan **if and only if the plan is active** and contains it. Unmarking it there unchecks it, under the same condition.
+- Marking a chapter that's already checked in the plan only adds to the read count.
+- Paused, finished and deleted plans never change from tracker activity.
+
+## Plan status
+
+- `active`, `paused` or `finished`. One active plan at a time. Starting or resuming a plan pauses the current one.
+- Chapters can't be checked off in a paused plan. Anything read while it's paused doesn't count toward it.
+- On resume, Shift and Overdue plans move their dates forward by the days paused, so paused days aren't treated as missed. Recalculate plans keep their finish date.
+- A plan becomes `finished` when every chapter is checked. A Reopen button undoes an accidental last tap.
+- Reset All leaves plans alone. Each plan has its own delete, with a confirmation.
+
+## Data
+
+`users/{uid}/plans/{planId}`
+
+```
+{
+  name, type: "pace" | "preset" | "custom",
+  status: "active" | "paused" | "finished",
+  missedDays: "recalculate" | "shift" | "overdue",
+  startDate, endDate, pausedOn,
+  tracks: [["Genesis:1", ...], ...],   // pace and preset
+  days: [["John:1", "John:2"], ...],   // custom only
+  done: { "John:1": "2027-01-05" }
+}
+```
+
+Daily assignments are calculated, not stored, except for custom plans. Firebase drops empty arrays and objects, so handle a missing `done` and empty custom days when reading.
+
+## Screens
+
+1. **Today card** under Overall Progress: today's chapters, plan progress, projected finish.
+2. **Create flow**: pick a type, set options, preview the first week.
+3. **Plan view**: full schedule, missed-day setting, pause or resume, delete.
+
+## Fix first
+
+These are existing bugs in `src/App.jsx` on `1.4-Adding-auth`.
+
+1. **A failed load can wipe history.** `loadData` returns an empty tracker on error, and the next tap saves it over the real data. Only treat data as empty when the read succeeds and nothing exists. On error, show a message with a retry and block saves.
+2. **Switching accounts can overwrite history.** After sign out, the previous user's data stays in state until the next user's loads. Clear it on every auth change, and ignore loads that finish for a user who is no longer signed in.
+3. **Failed saves are silent.** Show the user when a save fails.
+4. **Every tap rewrites the whole tree.** Write only what changed, with one multi-path `update()` covering the count, the timestamp and the plan's `done` entry, so they can't drift apart. Do this outside the `setData` updater, since StrictMode runs updaters twice in development.
+
+## Build order
+
+- [ ] 1. Save fixes above
+- [ ] 2. Scheduling engine in its own file, with tests (add a `test` script; `react-scripts test` is available)
+- [ ] 3. Pace plans, tracker sync and the Today card
+- [ ] 4. Presets
+- [ ] 5. Custom day-by-day editor
+
+Do one step per session. Engine tests should cover each missed-day option, a finished day not refilling, a passed finish date, side by side tracks, pause and resume, and plans with more days than chapters.
