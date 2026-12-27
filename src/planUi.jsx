@@ -2,6 +2,7 @@ import { useState } from "react";
 import { C, FONT } from "./theme";
 import { addDays } from "./planEngine";
 import { splitChapterId } from "./planSync";
+import { BIBLE_BOOKS } from "./bibleBooks";
 
 export const MISSED_DAYS = [
   { value: "recalculate", label: "Recalculate", help: "Keep the finish date and spread what's left over the remaining days." },
@@ -43,6 +44,36 @@ export function chapterRanges(chapters) {
     label: r.book + " " + r.first + (r.last > r.first ? "–" + r.last : ""),
     done: r.done,
   }));
+}
+
+const TESTAMENTS = [["OT", "Old Testament"], ["NT", "New Testament"]];
+const testamentOf = Object.fromEntries(BIBLE_BOOKS.map((b) => [b.name, b.testament]));
+
+export const isSideBySide = (plan) => Object.values(plan.tracks || {}).length > 1;
+
+export function testamentGroups(chapters) {
+  return TESTAMENTS
+    .map(([key, label]) => ({ key, label, chapters: chapters.filter((c) => testamentOf[splitChapterId(c.chapter)[0]] === key) }));
+}
+
+function Ranges({ chapters }) {
+  return chapterRanges(chapters).map((r, i) => (
+    <span key={r.label} style={{ color: r.done ? C.accentDim : C.text }}>
+      {i > 0 && ", "}{r.done && "✓ "}{r.label}
+    </span>
+  ));
+}
+
+// One day of a preview or schedule. Side by side plans get a line per testament.
+export function DayReading({ chapters, sideBySide }) {
+  if (!chapters.length) return <span style={{ color: C.textDim }}>Rest day</span>;
+  if (!sideBySide) return <Ranges chapters={chapters} />;
+  return testamentGroups(chapters).filter((g) => g.chapters.length).map((g) => (
+    <span key={g.key} style={{ display: "block" }}>
+      <span style={{ display: "inline-block", width: 28, fontSize: 11, color: C.textMid }}>{g.key}</span>
+      <Ranges chapters={g.chapters} />
+    </span>
+  ));
 }
 
 export const cardStyle = {

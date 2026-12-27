@@ -4,7 +4,7 @@ import { getPlanState } from "./planEngine";
 import CreatePlan from "./CreatePlan";
 import {
   Button, ProgressBar, Modal, NewFinishDate, MISSED_DAYS, STATUS_LABELS, cardStyle, labelStyle, inputStyle,
-  chapterRanges, formatDate, formatLongDate,
+  DayReading, isSideBySide, formatDate, formatLongDate,
 } from "./planUi";
 
 function StatusBadge({ status }) {
@@ -33,7 +33,7 @@ function PlanRow({ plan, today, onOpen }) {
   );
 }
 
-function Schedule({ days, today }) {
+function Schedule({ days, today, sideBySide }) {
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = days.filter((d) => d.date < today);
   // With nothing from today on, such as a finished plan, show what there is.
@@ -56,12 +56,7 @@ function Schedule({ days, today }) {
             {day.date === today ? "Today" : formatDate(day.date)}
           </span>
           <span style={{ minWidth: 0 }}>
-            {day.chapters.length === 0 && <span style={{ color: C.textDim }}>Rest day</span>}
-            {chapterRanges(day.chapters).map((r, i) => (
-              <span key={r.label} style={{ color: r.done ? C.accentDim : C.text }}>
-                {i > 0 && ", "}{r.done && "✓ "}{r.label}
-              </span>
-            ))}
+            <DayReading chapters={day.chapters} sideBySide={sideBySide} />
           </span>
         </div>
       ))}
@@ -115,7 +110,7 @@ function PlanDetail({ id, plan, today, actions }) {
         </div>
       </div>
 
-      <Schedule days={state.schedule} today={today} />
+      <Schedule days={state.schedule} today={today} sideBySide={isSideBySide(plan)} />
 
       {confirmDelete && (
         <Modal title="Delete this plan?" onClose={() => setConfirmDelete(false)}>
