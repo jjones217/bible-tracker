@@ -1,9 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown, ChevronRight, BookOpen, RotateCcw, Award, LogOut } from "lucide-react";
 import { initializeApp } from "firebase/app";
-import { getDatabase, ref, get, update } from "firebase/database";
+import { getDatabase, ref, get, update, push } from "firebase/database";
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "firebase/auth";
 import { BIBLE_BOOKS } from "./bibleBooks";
+import { C } from "./theme";
+import {
+  pausePlan, resumePlan, reopenPlan, finishPlan, setMissedDays, setFinishDate, getPlanState,
+} from "./planEngine";
+import { markChapter, checkPlanChapter, changePlan, usablePlans } from "./planSync";
+import { localToday, useToday } from "./useToday";
+import { Modal, NewFinishDate } from "./planUi";
+import TodayCard from "./TodayCard";
+import PlanScreen from "./PlanScreen";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDcGf3RewwFxVzQmQWl3-LhasbJNNob5eU",
@@ -20,32 +29,6 @@ const app = initializeApp(firebaseConfig);
 const database = getDatabase(app);
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
-
-const C = {
-  bg: "#0f1a12",
-  cardBg: "#162a1c",
-  cardBgAlt: "#1a3322",
-  cardComplete: "#1c3528",
-  accent: "#6fcf8a",
-  accentDim: "#4aad6a",
-  accentDark: "#2d7a4a",
-  text: "#d9efe0",
-  textMid: "#8db89e",
-  textDim: "#4a7a5e",
-  chapterUnread: "#162a1c",
-  chapterRead1: "rgba(77,160,100,0.25)",
-  chapterRead2: "rgba(77,160,100,0.45)",
-  chapterRead3: "linear-gradient(135deg, #2d7a4a, #6fcf8a)",
-  ntBadgeBg: "rgba(180,140,80,0.15)",
-  ntBadgeText: "#d4a94a",
-  otBadgeBg: "rgba(110,180,130,0.15)",
-  otBadgeText: "#8db89e",
-  borderAccent: "rgba(111,207,138,0.2)",
-  borderDim: "rgba(111,207,138,0.08)",
-  resetBg: "rgba(180,80,80,0.25)",
-  resetBorder: "rgba(180,80,80,0.4)",
-  resetText: "#d4a0a0",
-};
 
 const TOTAL_CHAPTERS = BIBLE_BOOKS.reduce((sum, b) => sum + b.chapters, 0);
 
@@ -69,6 +52,11 @@ async function loadData(userId) {
 async function loadChapterTimestamps(userId) {
   const snapshot = await get(ref(database, "users/" + userId + "/chapterTimestamps"));
   return snapshot.exists() ? snapshot.val() : {};
+}
+
+async function loadPlans(userId) {
+  const snapshot = await get(ref(database, "users/" + userId + "/plans"));
+  return usablePlans(snapshot.val());
 }
 
 function getBookStats(data, bookName, totalChapters) {
@@ -227,25 +215,34 @@ export default function BibleTracker() {
   const [saveError, setSaveError] = useState(false);
   const [showReset, setShowReset] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
+  const [plans, setPlans] = useState({});
+  const [planScreen, setPlanScreen] = useState(null);
+  const [resumeId, setResumeId] = useState(null);
+  const today = useToday();
 
-  // Who is loaded, and their latest counts. Replaced on every load, so anything
+  // Who is loaded, and their latest counts and plans. Replaced on every load, so anything
   // still in flight for an earlier session can tell that it is stale.
-  const sessionRef = useRef({ uid: null, data: null });
+  const sessionRef = useRef({ uid: null, data: null, plans: {} });
 
   const startSession = useCallback((uid) => {
-    const session = { uid, data: null };
+    const session = { uid, data: null, plans: {} };
     sessionRef.current = session;
     setData(null);
     setChapterTimestamps({});
     setLoadError(false);
     setSaveError(false);
     setShowReset(false);
+    setPlans({});
+    setPlanScreen(null);
+    setResumeId(null);
     if (!uid) return;
 
-    Promise.all([loadData(uid), loadChapterTimestamps(uid)])
-      .then(([d, ts]) => {
+    Promise.all([loadData(uid), loadChapterTimestamps(uid), loadPlans(uid)])
+      .then(([d, ts, loadedPlans]) => {
         if (sessionRef.current !== session) return;
         session.data = d;
+        session.plans = loadedPlans;
+        setPlans(loadedPlans);
         setData(d);
         setChapterTimestamps(ts);
       })
@@ -278,28 +275,77 @@ export default function BibleTracker() {
     }
   }, []);
 
+  // Shows a change from planSync and saves it in one write.
+  const commit = useCallback((session, result) => {
+    if (!result) return;
+    const { data: nextData, plans: nextPlans, timestamp, updates } = result;
+    if (nextData) {
+      session.data = nextData;
+      setData(nextData);
+    }
+    session.plans = nextPlans;
+    setPlans(nextPlans);
+    if (timestamp) {
+      Object.keys(updates)
+        .filter((path) => path.startsWith("chapterTimestamps/"))
+        .forEach((path) => {
+          const [, book, chapter] = path.split("/");
+          setChapterTimestamps((prev) => ({ ...prev, [book]: { ...prev[book], [chapter]: timestamp } }));
+        });
+    }
+    if (Object.keys(updates).length) save(session, updates);
+  }, [save]);
+
   const updateChapter = useCallback((bookName, chapter, delta) => {
     const session = sessionRef.current;
     if (!session.data) return;
+    commit(session, markChapter(session, bookName, chapter, delta, localToday(), new Date().toISOString()));
+  }, [commit]);
 
-    const current = session.data[bookName]?.[chapter] || 0;
-    const count = Math.max(0, current + delta);
-    if (count === current) return;
+  // Applies an engine function to one plan and saves whatever it changed.
+  const editPlan = (id, change) => {
+    const session = sessionRef.current;
+    const plan = session.plans[id];
+    if (!session.data || !plan) return;
+    const date = localToday();
+    commit(session, changePlan(session.plans, id, change(plan, date), date));
+  };
 
-    session.data = { ...session.data, [bookName]: { ...session.data[bookName], [chapter]: count } };
-    setData(session.data);
+  const showPlanScreen = (screen) => {
+    setPlanScreen(screen);
+    window.scrollTo(0, 0);
+  };
 
-    const updates = { ["reading/" + bookName + "/" + chapter]: count };
-    if (delta > 0) {
-      const timestamp = new Date().toISOString();
-      updates["chapterTimestamps/" + bookName + "/" + chapter] = timestamp;
-      setChapterTimestamps((prev) => ({
-        ...prev,
-        [bookName]: { ...prev[bookName], [chapter]: timestamp }
-      }));
-    }
-    save(session, updates);
-  }, [save]);
+  const planActions = {
+    show: showPlanScreen,
+    check: (id, chapter, checked) => {
+      const session = sessionRef.current;
+      if (!session.data) return;
+      commit(session, checkPlanChapter(session, id, chapter, checked, localToday(), new Date().toISOString()));
+    },
+    create: (plan) => {
+      const session = sessionRef.current;
+      if (!session.data) return;
+      const id = push(ref(database, "users/" + session.uid + "/plans")).key;
+      commit(session, changePlan(session.plans, id, plan, localToday()));
+      showPlanScreen(null);
+    },
+    pause: (id) => editPlan(id, pausePlan),
+    resume: (id) => {
+      const plan = sessionRef.current.plans[id];
+      // A paused plan doesn't ask for a new date itself, so ask before resuming.
+      if (plan && getPlanState(resumePlan(plan, localToday()), localToday()).needsNewFinishDate) setResumeId(id);
+      else editPlan(id, resumePlan);
+    },
+    reopen: (id) => editPlan(id, reopenPlan),
+    finish: (id) => editPlan(id, finishPlan),
+    setMissedDays: (id, value) => editPlan(id, (plan) => setMissedDays(plan, value)),
+    setFinishDate: (id, finishDate) => editPlan(id, (plan, date) => setFinishDate(plan, finishDate, date)),
+    remove: (id) => {
+      editPlan(id, () => null);
+      showPlanScreen({ name: "list" });
+    },
+  };
 
   const resetAll = () => {
     const session = sessionRef.current;
@@ -430,6 +476,9 @@ export default function BibleTracker() {
           </div>
         </div>
 
+        {planScreen ? (
+          <PlanScreen screen={planScreen} plans={plans} today={today} actions={planActions} />
+        ) : (<>
         <div style={{
           background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",
           borderRadius: 14, padding: "20px 22px", marginBottom: 20,
@@ -463,6 +512,8 @@ export default function BibleTracker() {
             <span style={{ fontSize: 11, color: C.textDim }}>{66 - completedBooks.length} books remaining</span>
           </div>
         </div>
+
+        <TodayCard plans={plans} today={today} actions={planActions} />
 
         <div style={{
           background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",
@@ -718,6 +769,18 @@ export default function BibleTracker() {
             ))}
           </div>
         </div>
+        </>)}
+
+        {resumeId && plans[resumeId] && (
+          <Modal title="Resume plan" onClose={() => setResumeId(null)}>
+            <NewFinishDate plan={plans[resumeId]} today={today} action="Resume"
+              onCancel={() => setResumeId(null)}
+              onSubmit={(finishDate) => {
+                editPlan(resumeId, (plan, date) => setFinishDate(resumePlan(plan, date), finishDate, date));
+                setResumeId(null);
+              }} />
+          </Modal>
+        )}
       </div>
     </div>
   );

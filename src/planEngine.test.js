@@ -381,6 +381,19 @@ describe("checking, finishing and reopening", () => {
   });
 });
 
+describe("schedule of completed reading", () => {
+  test.each(OPTIONS)("%s: a finished plan lists nothing in the future", (option) => {
+    const plan = read(pace(option), [...R, ...J], jan(1));
+    expect(plan.status).toBe("finished");
+    expect(scheduleOf(plan, jan(1))).toEqual([[jan(1), [...R, ...J].map((c) => c + "*")]]);
+  });
+
+  test("recalculate keeps chapters read after the finish date", () => {
+    const plan = read(pace("recalculate"), [R[0]], jan(8));
+    expect(scheduleOf(plan, jan(8))).toEqual([[jan(8), [R[0] + "*"]]]);
+  });
+});
+
 describe("data as Firebase returns it", () => {
   test.each(OPTIONS)("%s handles a missing done object", (option) => {
     const { done, ...plan } = pace(option);

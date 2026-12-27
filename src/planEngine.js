@@ -138,7 +138,9 @@ function addTo(byDate, date, chapters) {
 function recalculateView(plan, today, unread) {
   const done = plan.done || {};
   const byDate = {};
-  allChapters(plan).filter((c) => !unread(c)).forEach((c) => addTo(byDate, done[c], [c]));
+  // With no days left to spread over, chapters read today are history too.
+  const past = today > plan.endDate;
+  allChapters(plan).filter((c) => !unread(c) || (past && done[c])).forEach((c) => addTo(byDate, done[c], [c]));
 
   const from = later(today, plan.startDate);
   const daysLeft = daysBetween(from, plan.endDate) + 1;
@@ -222,6 +224,12 @@ function overdueView(plan, today, unread) {
   return { today: todayList, schedule: toSchedule(byDate, done), lastDate: later(lastDate, today) };
 }
 
+function historySchedule(chapters, done) {
+  const byDate = {};
+  chapters.forEach((c) => addTo(byDate, done[c], [c]));
+  return toSchedule(byDate, done);
+}
+
 const VIEWS = { recalculate: recalculateView, shift: shiftView, overdue: overdueView };
 
 export function getPlanState(plan, today) {
@@ -239,12 +247,14 @@ export function getPlanState(plan, today) {
     !paused && !complete && current.missedDays === "recalculate" && today > current.endDate;
 
   let projectedFinish = view.lastDate;
+  // A finished plan's schedule is its history. Nothing belongs on a future date.
+  const schedule = plan.status === "finished" ? historySchedule(chapters, done) : view.schedule;
   if (complete) projectedFinish = chapters.map((c) => done[c]).reduce(later);
   else if (current.missedDays === "recalculate" && today > current.endDate) projectedFinish = null;
 
   return {
     today: paused || plan.status === "finished" ? [] : withState(view.today, done),
-    schedule: view.schedule,
+    schedule,
     progress: { done: read, total: chapters.length, percent: (read / chapters.length) * 100 },
     projectedFinish,
     needsNewFinishDate,

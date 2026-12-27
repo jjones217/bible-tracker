@@ -1,0 +1,27 @@
+export const C = {
+  bg: "#0f1a12",
+  cardBg: "#162a1c",
+  cardBgAlt: "#1a3322",
+  cardComplete: "#1c3528",
+  accent: "#6fcf8a",
+  accentDim: "#4aad6a",
+  accentDark: "#2d7a4a",
+  text: "#d9efe0",
+  textMid: "#8db89e",
+  textDim: "#4a7a5e",
+  chapterUnread: "#162a1c",
+  chapterRead1: "rgba(77,160,100,0.25)",
+  chapterRead2: "rgba(77,160,100,0.45)",
+  chapterRead3: "linear-gradient(135deg, #2d7a4a, #6fcf8a)",
+  ntBadgeBg: "rgba(180,140,80,0.15)",
+  ntBadgeText: "#d4a94a",
+  otBadgeBg: "rgba(110,180,130,0.15)",
+  otBadgeText: "#8db89e",
+  borderAccent: "rgba(111,207,138,0.2)",
+  borderDim: "rgba(111,207,138,0.08)",
+  resetBg: "rgba(180,80,80,0.25)",
+  resetBorder: "rgba(180,80,80,0.4)",
+  resetText: "#d4a0a0",
+};
+
+export const FONT = "'Palatino Linotype', 'Book Antiqua', Palatino, serif";
