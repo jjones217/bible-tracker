@@ -145,9 +145,14 @@ function recalculateView(plan, today, unread) {
   const remaining = Object.values(plan.tracks).map((t) => t.filter(unread));
   let todayList = [];
   let lastDate = null;
+  const elapsed = daysBetween(plan.startDate, from);
+  // Later days are simulated as if each day before them is read on time.
   for (let i = 0; i < daysLeft; i++) {
-    // Rounding up each time makes the preview match what each later day will ask for.
-    const chapters = remaining.flatMap((t) => t.splice(0, Math.ceil(t.length / (daysLeft - i))));
+    const d = elapsed + i;
+    const left = daysLeft - i;
+    const chapters = remaining.flatMap((t) =>
+      t.splice(0, Math.floor(((d + 1) * t.length) / left) - Math.floor((d * t.length) / left))
+    );
     const date = addDays(from, i);
     addTo(byDate, date, chapters);
     if (chapters.length) lastDate = date;

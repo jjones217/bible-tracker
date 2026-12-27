@@ -33,11 +33,19 @@ The user picks one when creating the plan and can change it later.
 - Dates are the user's local calendar dates (`YYYY-MM-DD`), not UTC timestamps.
 - **Today's list is based on what was unread at the start of today.** A chapter finished today stays on the list, checked. Finishing today's chapters must not pull in more.
 - Day groups split the chapters evenly. For `n` chapters over `D` days, day `d` (from 0) gets items `floor(d*n/D)` up to `floor((d+1)*n/D)`.
-- Recalculate: split what was unread at the start of today over the days left, counting today. Today gets the first group, rounded up so it's never empty.
+- Recalculate: split what was unread at the start of today over the days left, separately for each track. With `d` = days from the plan's start date to the day being scheduled, `r` = chapters left in the track at the start of that day, and `L` = days left counting that day, the day gets `floor((d+1)*r/L) - floor(d*r/L)` chapters. Later days are simulated the same way for the full schedule. A day can be empty.
 - Recalculate after the finish date has passed: ask the user for a new finish date.
 - Shift: today is the first day group that was unfinished at the start of today.
 - Overdue: today is every chapter due today or earlier that was unread at the start of today.
 - Before the start date, nothing is due. Reading ahead is allowed and counts.
+- Shift: rest days (empty day groups) are kept and move back with the rest. "First unfinished day group" alone would skip them.
+- Chapters per day sets the number of days to `ceil(chapters / perDay)`, then splits evenly. With several tracks a day can exceed `perDay` by up to one less than the number of tracks.
+- Reopen makes the plan active with every chapter still checked.
+- A plan can only finish when every chapter is checked.
+- A paused plan has nothing due, allows no checking or unchecking, and shows its dates as if resumed today.
+- Overdue's projected finish is the later of the last scheduled date and today.
+- In the full schedule for Recalculate and Shift, finished reading is listed under the date it was completed.
+- A custom plan's number of days comes from `startDate` and `endDate`.
 
 ## Syncing with the tracker
 
@@ -86,6 +94,11 @@ These are existing bugs in `src/App.jsx` on `1.4-Adding-auth`.
 2. **Switching accounts can overwrite history.** After sign out, the previous user's data stays in state until the next user's loads. Clear it on every auth change, and ignore loads that finish for a user who is no longer signed in.
 3. **Failed saves are silent.** Show the user when a save fails.
 4. **Every tap rewrites the whole tree.** Write only what changed, with one multi-path `update()` covering the count, the timestamp and the plan's `done` entry, so they can't drift apart. Do this outside the `setData` updater, since StrictMode runs updaters twice in development.
+
+## Notes for step 3
+
+- A reopened plan with every chapter still checked needs a Finish button, since only checking a chapter finishes a plan automatically.
+- A paused Recalculate plan past its finish date doesn't ask for a new one until it's resumed, so ask during resume.
 
 ## Build order
 

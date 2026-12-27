@@ -88,11 +88,11 @@ describe("recalculate", () => {
     expect(finishOf(plan, jan(3))).toBe(jan(4));
   });
 
-  test("rounds today's share up", () => {
+  test("simulates later days with the same rule", () => {
     expect(scheduleOf(pace("recalculate", { finishDate: jan(3) }), jan(1))).toEqual([
-      [jan(1), [R[0], R[1], R[2]]],
-      [jan(2), [R[3], J[0], J[1]]],
-      [jan(3), [J[2], J[3]]],
+      [jan(1), [R[0], R[1]]],
+      [jan(2), [R[2], R[3], J[0]]],
+      [jan(3), [J[1], J[2], J[3]]],
     ]);
   });
 
@@ -125,6 +125,66 @@ describe("recalculate", () => {
     expect(getPlanState(pace("shift"), jan(20)).needsNewFinishDate).toBe(false);
     expect(getPlanState(pace("overdue"), jan(20)).needsNewFinishDate).toBe(false);
     expect(setFinishDate(pace("shift"), jan(30), jan(5)).endDate).toBe(jan(4));
+  });
+});
+
+describe("recalculate over a whole year", () => {
+  const START = "2027-01-01";
+  const END = "2027-12-31";
+  const DAYS = 365;
+  const yearPlan = (tracks) =>
+    createPlan({ type: "preset", missedDays: "recalculate", tracks, startDate: START, finishDate: END });
+  const PLANS = [
+    ["Bible in a year", ["all"]],
+    ["OT and NT side by side", ["OT", "NT"]],
+    ["NT over a year", ["NT"]],
+  ];
+
+  // Reads exactly today's list on every day that isn't missed.
+  function readThrough(tracks, missed = () => false) {
+    let plan = yearPlan(tracks);
+    const counts = plan.tracks.map(() => []);
+    const days = [];
+    for (let d = 0; d < DAYS; d++) {
+      const date = addDays(START, d);
+      const list = missed(d) ? [] : getPlanState(plan, date).today.map((c) => c.chapter);
+      plan.tracks.forEach((track, i) => counts[i].push(list.filter((c) => track.includes(c)).length));
+      days.push(list);
+      plan = read(plan, list, date);
+    }
+    return { plan, counts, days };
+  }
+
+  const expectFinishOnEndDate = ({ plan, counts }) => {
+    expect(plan.status).toBe("finished");
+    expect(finishOf(plan, END)).toBe(END);
+    counts.forEach((track) => expect(track.slice(-7).some((n) => n > 0)).toBe(true));
+  };
+
+  test.each(PLANS)("%s, read on time", (_, tracks) => {
+    const result = readThrough(tracks);
+    expectFinishOnEndDate(result);
+    result.counts.forEach((track, i) => {
+      const length = result.plan.tracks[i].length;
+      expect(Math.max(...track) - Math.min(...track)).toBeLessThanOrEqual(1);
+      expect(Math.min(...track)).toBe(Math.floor(length / DAYS));
+      expect(Math.max(...track)).toBe(Math.ceil(length / DAYS));
+    });
+    const preview = getPlanState(yearPlan(tracks), START).schedule.map((d) => d.chapters.map((c) => c.chapter));
+    expect(preview).toEqual(result.days);
+  });
+
+  test.each(PLANS)("%s, with 30 days missed", (_, tracks) => {
+    expectFinishOnEndDate(readThrough(tracks, (d) => d >= 30 && d < 60));
+  });
+
+  test.each(PLANS)("%s, with days missed near the end", (_, tracks) => {
+    expectFinishOnEndDate(readThrough(tracks, (d) => d >= 300 && d < 340));
+  });
+
+  test("a sparse track can have nothing today", () => {
+    expect(getPlanState(yearPlan(["NT"]), START).today).toEqual([]);
+    expect(getPlanState(yearPlan(["NT"]), "2027-01-02").today).toHaveLength(1);
   });
 });
 
@@ -199,13 +259,16 @@ describe("more days than chapters", () => {
     expect(finishOf(plan, jan(1))).toBe(jan(10));
   });
 
-  test("recalculate never leaves today empty", () => {
-    const plan = joel("recalculate");
-    expect(todayOf(plan, jan(1))).toEqual(["Joel:1"]);
-    expect(finishOf(plan, jan(1))).toBe(jan(3));
-    const after = read(plan, ["Joel:1"], jan(1));
-    expect(todayOf(after, jan(1))).toEqual(["Joel:1*"]);
-    expect(todayOf(after, jan(2))).toEqual(["Joel:2"]);
+  // Read on time, the rule puts the three chapters on Jan 3, 4 and 10.
+  test("recalculate allows empty days and still ends on the end date", () => {
+    let plan = joel("recalculate");
+    expect(todayOf(plan, jan(1))).toEqual([]);
+    expect(finishOf(plan, jan(1))).toBe(jan(10));
+    plan = read(plan, ["Joel:1"], jan(3));
+    expect(todayOf(plan, jan(3))).toEqual(["Joel:1*"]);
+    plan = read(plan, ["Joel:2"], jan(4));
+    expect(todayOf(plan, jan(5))).toEqual([]);
+    expect(todayOf(plan, jan(10))).toEqual(["Joel:3"]);
   });
 
   test("shift keeps the rest days", () => {
@@ -362,7 +425,7 @@ describe("start date in the future and reading ahead", () => {
   test("reading before the start counts", () => {
     const early = (option) => read(future(option), [R[0]], jan(1));
     expect(getPlanState(early("shift"), jan(1)).progress.done).toBe(1);
-    expect(todayOf(early("recalculate"), jan(10))).toEqual([R[1], R[2]]);
+    expect(todayOf(early("recalculate"), jan(10))).toEqual([R[1]]);
     expect(todayOf(early("shift"), jan(10))).toEqual([R[0] + "*", R[1]]);
     expect(todayOf(early("overdue"), jan(10))).toEqual([R[1]]);
   });
@@ -373,7 +436,7 @@ describe("start date in the future and reading ahead", () => {
       expect(todayOf(plan, jan(1))).toEqual([R[0], R[1]]);
     });
     const plan = read(pace("recalculate"), [J[3]], jan(1));
-    expect(todayOf(plan, jan(2))).toEqual([R[0], R[1], R[2]]);
+    expect(todayOf(plan, jan(2))).toEqual([R[0], R[1]]);
   });
 });
 
