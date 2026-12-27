@@ -1,7 +1,19 @@
-import { useState, useEffect, useCallback } from "react";
-import { ChevronDown, ChevronRight, BookOpen, RotateCcw, Award } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { ChevronDown, ChevronRight, BookOpen, RotateCcw, Award, LogOut } from "lucide-react";
 import { initializeApp } from "firebase/app";
-import { getDatabase, ref, get, set } from "firebase/database";
+import { getDatabase, ref, update, push } from "firebase/database";
+import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "firebase/auth";
+import { BIBLE_BOOKS } from "./bibleBooks";
+import { C } from "./theme";
+import {
+  pausePlan, resumePlan, reopenPlan, finishPlan, setMissedDays, setFinishDate, getPlanState,
+} from "./planEngine";
+import { markChapter, checkPlanChapter, changePlan, usablePlans, resetReading } from "./planSync";
+import { listenToUser } from "./liveData";
+import { localToday, useToday } from "./useToday";
+import { Modal, NewFinishDate } from "./planUi";
+import TodayCard from "./TodayCard";
+import PlanScreen from "./PlanScreen";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDcGf3RewwFxVzQmQWl3-LhasbJNNob5eU",
@@ -16,101 +28,8 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const database = getDatabase(app);
-
-const BIBLE_BOOKS = [
-  { name: "Genesis", chapters: 50, testament: "OT" },
-  { name: "Exodus", chapters: 40, testament: "OT" },
-  { name: "Leviticus", chapters: 27, testament: "OT" },
-  { name: "Numbers", chapters: 36, testament: "OT" },
-  { name: "Deuteronomy", chapters: 34, testament: "OT" },
-  { name: "Joshua", chapters: 24, testament: "OT" },
-  { name: "Judges", chapters: 21, testament: "OT" },
-  { name: "Ruth", chapters: 4, testament: "OT" },
-  { name: "1 Samuel", chapters: 31, testament: "OT" },
-  { name: "2 Samuel", chapters: 24, testament: "OT" },
-  { name: "1 Kings", chapters: 22, testament: "OT" },
-  { name: "2 Kings", chapters: 25, testament: "OT" },
-  { name: "1 Chronicles", chapters: 29, testament: "OT" },
-  { name: "2 Chronicles", chapters: 36, testament: "OT" },
-  { name: "Ezra", chapters: 10, testament: "OT" },
-  { name: "Nehemiah", chapters: 13, testament: "OT" },
-  { name: "Esther", chapters: 10, testament: "OT" },
-  { name: "Job", chapters: 42, testament: "OT" },
-  { name: "Psalms", chapters: 150, testament: "OT" },
-  { name: "Proverbs", chapters: 31, testament: "OT" },
-  { name: "Ecclesiastes", chapters: 12, testament: "OT" },
-  { name: "Song of Solomon", chapters: 8, testament: "OT" },
-  { name: "Isaiah", chapters: 66, testament: "OT" },
-  { name: "Jeremiah", chapters: 52, testament: "OT" },
-  { name: "Lamentations", chapters: 5, testament: "OT" },
-  { name: "Ezekiel", chapters: 48, testament: "OT" },
-  { name: "Daniel", chapters: 12, testament: "OT" },
-  { name: "Hosea", chapters: 14, testament: "OT" },
-  { name: "Joel", chapters: 3, testament: "OT" },
-  { name: "Amos", chapters: 9, testament: "OT" },
-  { name: "Obadiah", chapters: 1, testament: "OT" },
-  { name: "Jonah", chapters: 4, testament: "OT" },
-  { name: "Micah", chapters: 7, testament: "OT" },
-  { name: "Nahum", chapters: 3, testament: "OT" },
-  { name: "Habakkuk", chapters: 3, testament: "OT" },
-  { name: "Zephaniah", chapters: 3, testament: "OT" },
-  { name: "Haggai", chapters: 2, testament: "OT" },
-  { name: "Zechariah", chapters: 14, testament: "OT" },
-  { name: "Malachi", chapters: 4, testament: "OT" },
-  { name: "Matthew", chapters: 28, testament: "NT" },
-  { name: "Mark", chapters: 16, testament: "NT" },
-  { name: "Luke", chapters: 24, testament: "NT" },
-  { name: "John", chapters: 21, testament: "NT" },
-  { name: "Acts", chapters: 28, testament: "NT" },
-  { name: "Romans", chapters: 16, testament: "NT" },
-  { name: "1 Corinthians", chapters: 16, testament: "NT" },
-  { name: "2 Corinthians", chapters: 13, testament: "NT" },
-  { name: "Galatians", chapters: 6, testament: "NT" },
-  { name: "Ephesians", chapters: 6, testament: "NT" },
-  { name: "Philippians", chapters: 4, testament: "NT" },
-  { name: "Colossians", chapters: 4, testament: "NT" },
-  { name: "1 Thessalonians", chapters: 5, testament: "NT" },
-  { name: "2 Thessalonians", chapters: 3, testament: "NT" },
-  { name: "1 Timothy", chapters: 6, testament: "NT" },
-  { name: "2 Timothy", chapters: 4, testament: "NT" },
-  { name: "Titus", chapters: 3, testament: "NT" },
-  { name: "Philemon", chapters: 1, testament: "NT" },
-  { name: "Hebrews", chapters: 13, testament: "NT" },
-  { name: "James", chapters: 5, testament: "NT" },
-  { name: "1 Peter", chapters: 5, testament: "NT" },
-  { name: "2 Peter", chapters: 3, testament: "NT" },
-  { name: "1 John", chapters: 5, testament: "NT" },
-  { name: "2 John", chapters: 1, testament: "NT" },
-  { name: "3 John", chapters: 1, testament: "NT" },
-  { name: "Jude", chapters: 1, testament: "NT" },
-  { name: "Revelation", chapters: 22, testament: "NT" },
-];
-
-const C = {
-  bg: "#0f1a12",
-  cardBg: "#162a1c",
-  cardBgAlt: "#1a3322",
-  cardComplete: "#1c3528",
-  accent: "#6fcf8a",
-  accentDim: "#4aad6a",
-  accentDark: "#2d7a4a",
-  text: "#d9efe0",
-  textMid: "#8db89e",
-  textDim: "#4a7a5e",
-  chapterUnread: "#162a1c",
-  chapterRead1: "rgba(77,160,100,0.25)",
-  chapterRead2: "rgba(77,160,100,0.45)",
-  chapterRead3: "linear-gradient(135deg, #2d7a4a, #6fcf8a)",
-  ntBadgeBg: "rgba(180,140,80,0.15)",
-  ntBadgeText: "#d4a94a",
-  otBadgeBg: "rgba(110,180,130,0.15)",
-  otBadgeText: "#8db89e",
-  borderAccent: "rgba(111,207,138,0.2)",
-  borderDim: "rgba(111,207,138,0.08)",
-  resetBg: "rgba(180,80,80,0.25)",
-  resetBorder: "rgba(180,80,80,0.4)",
-  resetText: "#d4a0a0",
-};
+const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
 
 const TOTAL_CHAPTERS = BIBLE_BOOKS.reduce((sum, b) => sum + b.chapters, 0);
 
@@ -125,55 +44,21 @@ function initData() {
   return data;
 }
 
-async function loadData() {
-  try {
-    const dataRef = ref(database, 'reading');
-    const snapshot = await get(dataRef);
-    if (snapshot.exists()) {
-      return snapshot.val();
-    }
-  } catch (e) {
-    console.error("Load failed:", e);
-  }
-  return initData();
-}
+// How each stored value becomes app state. Empty means the read worked and nothing is there.
+const SOURCES = {
+  reading: (value) => value || initData(),
+  chapterTimestamps: (value) => value || {},
+  plans: usablePlans,
+};
 
-async function loadChapterTimestamps() {
-  try {
-    const timestampsRef = ref(database, 'chapterTimestamps');
-    const snapshot = await get(timestampsRef);
-    if (snapshot.exists()) {
-      return snapshot.val();
-    }
-  } catch (e) {
-    console.error("Load timestamps failed:", e);
-  }
-  return {};
-}
+// A save still unconfirmed after this long is worth telling the user about.
+const UNSAVED_NOTICE_MS = 2000;
 
-async function saveData(data) {
-  try {
-    const dataRef = ref(database, 'reading');
-    await set(dataRef, data);
-  } catch (e) {
-    console.error("Save failed:", e);
-  }
-}
+const emptySession = (uid) => ({ uid, data: null, plans: {}, stop: null, timers: new Set(), late: new Set() });
 
-async function saveChapterTimestamp(bookName, chapter) {
-  try {
-    const timestampsRef = ref(database, 'chapterTimestamps');
-    const timestamp = new Date().toISOString();
-    const allTimestamps = await loadChapterTimestamps();
-    if (!allTimestamps[bookName]) {
-      allTimestamps[bookName] = {};
-    }
-    allTimestamps[bookName][chapter] = timestamp;
-    await set(timestampsRef, allTimestamps);
-    return timestamp;
-  } catch (e) {
-    console.error("Save timestamp failed:", e);
-  }
+function endSession(session) {
+  session.stop?.();
+  session.timers.forEach(clearTimeout);
 }
 
 function getBookStats(data, bookName, totalChapters) {
@@ -210,64 +95,306 @@ function formatTimestamp(isoString) {
   if (diffHours < 24) return diffHours + "h ago";
   if (diffDays < 7) return diffDays + "d ago";
   
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+const statusButtonStyle = {
+  background: "transparent", border: "1px solid " + C.borderAccent, color: C.textMid,
+  borderRadius: 8, padding: "7px 20px", cursor: "pointer", fontSize: 13,
+  fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+};
+
+function StatusScreen({ message, children }) {
+  return (
+    <div style={{
+      minHeight: "100vh", background: C.bg, display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", gap: 20, padding: "0 16px", textAlign: "center",
+      fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+    }}>
+      <div style={{ color: C.accent, fontSize: 18, letterSpacing: 2 }}>{message}</div>
+      {children}
+    </div>
+  );
+}
+
+function SignInScreen() {
+  const [signingIn, setSigningIn] = useState(false);
+  
+  const handleSignIn = async () => {
+    setSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      console.error("Sign-in error:", error);
+      setSigningIn(false);
+    }
+  };
+
+  return (
+    <div style={{
+      minHeight: "100vh",
+      background: C.bg,
+      color: C.text,
+      fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      position: "relative",
+      overflow: "hidden",
+    }}>
+      <div style={{
+        position: "fixed", inset: 0, pointerEvents: "none", zIndex: 0,
+        background: "radial-gradient(ellipse at 20% 50%, rgba(111,207,138,0.04) 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, rgba(45,122,74,0.06) 0%, transparent 50%), radial-gradient(ellipse at 50% 80%, rgba(111,207,138,0.03) 0%, transparent 50%)"
+      }} />
+      
+      <div style={{
+        position: "relative",
+        zIndex: 1,
+        textAlign: "center",
+        background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",
+        padding: "48px 40px",
+        borderRadius: 16,
+        border: "1px solid " + C.borderAccent,
+        maxWidth: 400,
+        margin: "0 16px",
+      }}>
+        <BookOpen size={48} color={C.accent} style={{ marginBottom: 16 }} />
+        <h1 style={{ 
+          margin: "0 0 8px", 
+          fontSize: 28, 
+          fontWeight: 400, 
+          letterSpacing: 3, 
+          color: C.accent, 
+          textTransform: "uppercase" 
+        }}>
+          Scripture Tracker
+        </h1>
+        <p style={{ margin: "0 0 32px", fontSize: 14, color: C.textMid, letterSpacing: 0.5 }}>
+          Track your journey through God&apos;s Word
+        </p>
+        
+        <button
+          onClick={handleSignIn}
+          disabled={signingIn}
+          style={{
+            width: "100%",
+            background: signingIn ? "rgba(111,207,138,0.1)" : "linear-gradient(135deg, " + C.accentDark + ", " + C.accent + ")",
+            border: "1px solid " + C.accent,
+            color: signingIn ? C.textDim : C.bg,
+            padding: "14px 24px",
+            borderRadius: 8,
+            fontSize: 15,
+            fontWeight: 500,
+            cursor: signingIn ? "not-allowed" : "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 10,
+            transition: "all 0.2s",
+            fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+          }}
+        >
+          {signingIn ? "Signing in..." : "Sign in with Google"}
+        </button>
+        
+        <p style={{ margin: "24px 0 0", fontSize: 12, color: C.textDim }}>
+          Your reading progress will sync across all your devices
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export default function BibleTracker() {
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [data, setData] = useState(null);
   const [chapterTimestamps, setChapterTimestamps] = useState({});
   const [expandedBook, setExpandedBook] = useState(null);
   const [filter, setFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [showReset, setShowReset] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
+  const [plans, setPlans] = useState({});
+  const [planScreen, setPlanScreen] = useState(null);
+  const [resumeId, setResumeId] = useState(null);
+  const today = useToday();
+
+  // Who is loaded, and their latest counts and plans. Replaced on every load, so
+  // anything still in flight for an earlier session can tell that it is stale.
+  const sessionRef = useRef(emptySession(null));
+
+  const startSession = useCallback((uid) => {
+    endSession(sessionRef.current);
+    const session = emptySession(uid);
+    sessionRef.current = session;
+    setData(null);
+    setChapterTimestamps({});
+    setPlans({});
+    setPlanScreen(null);
+    setResumeId(null);
+    setLoadError(false);
+    setSaveError(false);
+    setUnsaved(false);
+    setShowReset(false);
+    if (!uid) return;
+
+    session.stop = listenToUser(database, uid, SOURCES, {
+      onData: (values) => {
+        if (sessionRef.current !== session) return;
+        session.data = values.reading;
+        session.plans = values.plans;
+        setData(values.reading);
+        setChapterTimestamps(values.chapterTimestamps);
+        setPlans(values.plans);
+      },
+      onFail: () => {
+        if (sessionRef.current !== session) return;
+        session.data = null;
+        setData(null);
+        setLoadError(true);
+      },
+    });
+  }, []);
 
   useEffect(() => {
-    Promise.all([loadData(), loadChapterTimestamps()]).then(([d, ts]) => { 
-      setData(d); 
-      setChapterTimestamps(ts);
-      setLoading(false); 
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+      startSession(currentUser ? currentUser.uid : null);
     });
+
+    return () => {
+      unsubscribe();
+      endSession(sessionRef.current);
+    };
+  }, [startSession]);
+
+  // One multi-path write under the user, so related values succeed or fail together.
+  // The listeners show the change at once, and undo it if the server refuses it.
+  const save = useCallback((session, updates) => {
+    const write = {};
+    const timer = setTimeout(() => {
+      session.late.add(write);
+      if (sessionRef.current === session) setUnsaved(true);
+    }, UNSAVED_NOTICE_MS);
+    session.timers.add(timer);
+
+    const settle = () => {
+      clearTimeout(timer);
+      session.timers.delete(timer);
+      session.late.delete(write);
+      if (sessionRef.current === session) setUnsaved(session.late.size > 0);
+    };
+    const failed = (e) => {
+      settle();
+      console.error("Save failed:", e);
+      if (sessionRef.current === session) setSaveError(true);
+    };
+    try {
+      update(ref(database, "users/" + session.uid), updates).then(settle, failed);
+    } catch (e) {
+      failed(e);
+    }
   }, []);
+
+  // Saves a change worked out by planSync.
+  const commit = useCallback((session, result) => {
+    if (result && Object.keys(result.updates).length) save(session, result.updates);
+  }, [save]);
 
   const updateChapter = useCallback((bookName, chapter, delta) => {
-    setData((prev) => {
-      const next = { ...prev, [bookName]: { ...prev[bookName] } };
-      const current = next[bookName][chapter] || 0;
-      next[bookName][chapter] = Math.max(0, current + delta);
-      saveData(next);
-      
-      if (delta > 0) {
-        saveChapterTimestamp(bookName, chapter).then(timestamp => {
-          setChapterTimestamps(prev => ({
-            ...prev,
-            [bookName]: { ...(prev[bookName] || {}), [chapter]: timestamp }
-          }));
-        });
-      }
-      
-      return next;
-    });
-  }, []);
+    const session = sessionRef.current;
+    if (!session.data) return;
+    commit(session, markChapter(session, bookName, chapter, delta, localToday(), new Date().toISOString()));
+  }, [commit]);
 
-  const resetAll = async () => {
-    const fresh = initData();
-    setData(fresh);
-    await saveData(fresh);
-    setChapterTimestamps({});
-    await set(ref(database, 'chapterTimestamps'), {});
-    setShowReset(false);
+  // Applies an engine function to one plan and saves whatever it changed.
+  const editPlan = (id, change) => {
+    const session = sessionRef.current;
+    const plan = session.plans[id];
+    if (!session.data || !plan) return;
+    const date = localToday();
+    commit(session, changePlan(session.plans, id, change(plan, date), date));
   };
 
-  if (loading || !data) {
+  const showPlanScreen = (screen) => {
+    setPlanScreen(screen);
+    window.scrollTo(0, 0);
+  };
+
+  const planActions = {
+    show: showPlanScreen,
+    check: (id, chapter, checked) => {
+      const session = sessionRef.current;
+      if (!session.data) return;
+      commit(session, checkPlanChapter(session, id, chapter, checked, localToday(), new Date().toISOString()));
+    },
+    create: (plan) => {
+      const session = sessionRef.current;
+      if (!session.data) return;
+      const id = push(ref(database, "users/" + session.uid + "/plans")).key;
+      commit(session, changePlan(session.plans, id, plan, localToday()));
+      showPlanScreen(null);
+    },
+    pause: (id) => editPlan(id, pausePlan),
+    resume: (id) => {
+      const plan = sessionRef.current.plans[id];
+      // A paused plan doesn't ask for a new date itself, so ask before resuming.
+      if (plan && getPlanState(resumePlan(plan, localToday()), localToday()).needsNewFinishDate) setResumeId(id);
+      else editPlan(id, resumePlan);
+    },
+    reopen: (id) => editPlan(id, reopenPlan),
+    finish: (id) => editPlan(id, finishPlan),
+    setMissedDays: (id, value) => editPlan(id, (plan) => setMissedDays(plan, value)),
+    setFinishDate: (id, finishDate) => editPlan(id, (plan, date) => setFinishDate(plan, finishDate, date)),
+    remove: (id) => {
+      editPlan(id, () => null);
+      showPlanScreen({ name: "list" });
+    },
+  };
+
+  const resetAll = () => {
+    const session = sessionRef.current;
+    if (!session.data) return;
+
+    setShowReset(false);
+    save(session, resetReading(initData(), session.plans));
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      console.error("Sign-out error:", error);
+    }
+  };
+
+  if (authLoading) {
+    return <StatusScreen message="Loading..." />;
+  }
+
+  if (!user) {
+    return <SignInScreen />;
+  }
+
+  if (loadError) {
     return (
-      <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <div style={{ color: C.accent, fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif", fontSize: 18, letterSpacing: 2 }}>
-          Loading...
+      <StatusScreen message="Couldn't load your data">
+        <div style={{ color: C.textMid, fontSize: 13 }}>Nothing was changed. Check your connection and try again.</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={handleSignOut} style={statusButtonStyle}>Sign out</button>
+          <button onClick={() => startSession(user.uid)} style={statusButtonStyle}>Retry</button>
         </div>
-      </div>
+      </StatusScreen>
     );
+  }
+
+  if (!data) {
+    return <StatusScreen message="Loading your data..." />;
   }
 
   const overall = getOverallStats(data);
@@ -293,6 +420,30 @@ export default function BibleTracker() {
         background: "radial-gradient(ellipse at 20% 50%, rgba(111,207,138,0.04) 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, rgba(45,122,74,0.06) 0%, transparent 50%), radial-gradient(ellipse at 50% 80%, rgba(111,207,138,0.03) 0%, transparent 50%)"
       }} />
 
+      <div style={{
+        position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 90, maxWidth: 440, margin: "0 auto",
+        display: "flex", flexDirection: "column", gap: 8,
+      }}>
+        {unsaved && (
+          <div role="status" style={{
+            background: "#33290f", border: "1px solid rgba(212,169,74,0.5)", borderRadius: 10,
+            padding: "12px 16px", fontSize: 13, color: C.ntBadgeText, boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
+          }}>
+            Changes aren&apos;t saved yet. Keep the app open.
+          </div>
+        )}
+        {saveError && (
+          <div role="alert" style={{
+            background: "#3a1f1f", border: "1px solid " + C.resetBorder, borderRadius: 10,
+            padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+            boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
+          }}>
+            <span style={{ fontSize: 13, color: C.resetText }}>A change didn&apos;t save, so it was undone.</span>
+            <button onClick={() => setSaveError(false)} style={{ ...statusButtonStyle, color: C.resetText, border: "1px solid " + C.resetBorder }}>Dismiss</button>
+          </div>
+        )}
+      </div>
+
       <div style={{ position: "relative", zIndex: 1, maxWidth: 680, margin: "0 auto", padding: "24px 16px 40px" }}>
 
         <div style={{ textAlign: "center", marginBottom: 28, paddingTop: 8 }}>
@@ -304,8 +455,49 @@ export default function BibleTracker() {
           </div>
           <div style={{ width: 48, height: 1, background: "linear-gradient(90deg, transparent, " + C.accent + ", transparent)", margin: "0 auto 4px" }} />
           <p style={{ margin: 0, fontSize: 13, color: C.textMid, letterSpacing: 1 }}>Track your journey through God&apos;s Word</p>
+          
+          <div style={{ 
+            marginTop: 16, 
+            display: "flex", 
+            alignItems: "center", 
+            justifyContent: "center", 
+            gap: 10,
+            padding: "8px 16px",
+            background: "rgba(22,42,28,0.4)",
+            borderRadius: 20,
+            border: "1px solid " + C.borderDim,
+            maxWidth: "fit-content",
+            margin: "16px auto 0",
+          }}>
+            {user.photoURL && (
+              <img 
+                src={user.photoURL} 
+                alt={user.displayName || "User"} 
+                style={{ width: 24, height: 24, borderRadius: "50%" }}
+              />
+            )}
+            <span style={{ fontSize: 13, color: C.textMid }}>{user.displayName || user.email}</span>
+            <button
+              onClick={handleSignOut}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: C.textDim,
+                cursor: "pointer",
+                padding: 4,
+                display: "flex",
+                alignItems: "center",
+              }}
+              title="Sign out"
+            >
+              <LogOut size={14} />
+            </button>
+          </div>
         </div>
 
+        {planScreen ? (
+          <PlanScreen screen={planScreen} plans={plans} today={today} actions={planActions} />
+        ) : (<>
         <div style={{
           background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",
           borderRadius: 14, padding: "20px 22px", marginBottom: 20,
@@ -339,6 +531,8 @@ export default function BibleTracker() {
             <span style={{ fontSize: 11, color: C.textDim }}>{66 - completedBooks.length} books remaining</span>
           </div>
         </div>
+
+        <TodayCard plans={plans} today={today} actions={planActions} />
 
         <div style={{
           background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",
@@ -436,7 +630,7 @@ export default function BibleTracker() {
             }} onClick={(e) => e.stopPropagation()}>
               <Award size={28} color={C.accent} style={{ marginBottom: 10 }} />
               <div style={{ fontSize: 16, color: C.accent, marginBottom: 8, fontWeight: 400 }}>Reset All Progress?</div>
-              <div style={{ fontSize: 13, color: C.textMid, marginBottom: 18 }}>This will clear all your reading history. This action cannot be undone.</div>
+              <div style={{ fontSize: 13, color: C.textMid, marginBottom: 18 }}>This will clear all your reading history. Reading plans keep their checkmarks. This action cannot be undone.</div>
               <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                 <button onClick={() => setShowReset(false)} style={{
                   background: "transparent", border: "1px solid " + C.borderAccent, color: C.textMid,
@@ -594,6 +788,18 @@ export default function BibleTracker() {
             ))}
           </div>
         </div>
+        </>)}
+
+        {resumeId && plans[resumeId]?.status === "paused" && (
+          <Modal title="Resume plan" onClose={() => setResumeId(null)}>
+            <NewFinishDate plan={plans[resumeId]} today={today} action="Resume"
+              onCancel={() => setResumeId(null)}
+              onSubmit={(finishDate) => {
+                editPlan(resumeId, (plan, date) => setFinishDate(resumePlan(plan, date), finishDate, date));
+                setResumeId(null);
+              }} />
+          </Modal>
+        )}
       </div>
     </div>
   );
