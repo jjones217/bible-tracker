@@ -1,6 +1,6 @@
 # Reading plan feature
 
-Status: agreed design. Step 1 (save fixes) is built. Update the checklist at the bottom as steps land.
+Status: agreed design. Steps 1 (save fixes) and 2 (scheduling engine) are built. Update the checklist at the bottom as steps land.
 
 ## Before you start
 
@@ -90,7 +90,7 @@ These are existing bugs in `src/App.jsx` on `1.4-Adding-auth`.
 ## Build order
 
 - [x] 1. Save fixes above
-- [ ] 2. Scheduling engine in its own file, with tests (add a `test` script; `react-scripts test` is available)
+- [x] 2. Scheduling engine in its own file, with tests (add a `test` script; `react-scripts test` is available)
 - [ ] 3. Pace plans, tracker sync and the Today card
 - [ ] 4. Presets
 - [ ] 5. Custom day-by-day editor
