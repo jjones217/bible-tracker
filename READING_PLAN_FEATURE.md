@@ -38,7 +38,8 @@ The user picks one when creating the plan and can change it later.
   - A split from day `s` with `n` chapters expects `round((d - s) * n / (D - s))` of them read before day `d`, where `round` is down or up as the split says.
   - For each day after the start, up to and including today, compare the chapters left at the start of that day with what the split expects. If they match, keep the split. If not, start a new split from that day with the chapters left, rounding up if behind and down if ahead.
   - Today and later days get their chapters from the current split, taking unread chapters in order. A day can be empty.
-  - A split that rounds up finishes a track with fewer chapters than days before the end date.
+  - Read on time from the start, a plan finishes on its end date.
+  - After missed days or reading ahead, it finishes on or before its end date, as long as the reading is kept up from then on. A sparse track can finish early after a miss, because the missed chapter becomes due the next day.
 - Recalculate after the finish date has passed: ask the user for a new finish date.
 - Shift: today is the first day group that was unfinished at the start of today.
 - Overdue: today is every chapter due today or earlier that was unread at the start of today.

@@ -142,8 +142,8 @@ describe("recalculate over a whole year", () => {
   ];
 
   // Reads exactly today's list on every day that isn't missed.
-  function readThrough(tracks, missed = () => false) {
-    let plan = yearPlan(tracks);
+  function readThrough(tracks, missed = () => false, start = yearPlan(tracks)) {
+    let plan = start;
     const counts = plan.tracks.map(() => []);
     const days = [];
     for (let d = 0; d < DAYS; d++) {
@@ -201,23 +201,36 @@ describe("recalculate over a whole year", () => {
     }
   });
 
-  test.each(PLANS.slice(0, 2))("%s still ends on the end date after missed days", (_, tracks) => {
-    expectFinishOnEndDate(readThrough(tracks, block(30, 60)));
-    expectFinishOnEndDate(readThrough(tracks, block(300, 340)));
+  const expectFinishByEndDate = (result) => {
+    expect(result.plan.status).toBe("finished");
+    expect(lastReadOn(result) <= END).toBe(true);
+  };
+
+  test.each(PLANS)("%s, with days missed, finishes on or before the end date", (_, tracks) => {
+    expectFinishByEndDate(readThrough(tracks, block(1, 2)));
+    expectFinishByEndDate(readThrough(tracks, block(30, 60)));
+    expectFinishByEndDate(readThrough(tracks, block(300, 340)));
   });
 
-  // Once behind, the split rounds up, so a track with fewer chapters than days
-  // runs out early. The dates follow from ceil((d - s) * n / (D - s)).
-  test.each([
-    ["NT, days 31 to 60", ["NT"], 30, 60, "2027-12-30"],
-    ["Proverbs, days 31 to 60", [["Proverbs"]], 30, 60, "2027-12-21"],
-    ["NT, days 301 to 340", ["NT"], 300, 340, "2027-12-31"],
-    ["Proverbs, days 301 to 340", [["Proverbs"]], 300, 340, "2027-12-27"],
-  ])("%s missed", (_, tracks, from, to, last) => {
-    const result = readThrough(tracks, block(from, to));
-    expect(result.plan.status).toBe("finished");
-    expect(lastReadOn(result)).toBe(last);
+  test.each(PLANS)("%s, after reading ahead, finishes on or before the end date", (_, tracks) => {
+    const plan = yearPlan(tracks);
+    const ahead = plan.tracks.flatMap((t) => t.slice(0, 20));
+    expectFinishByEndDate(readThrough(tracks, undefined, read(plan, ahead, START)));
   });
+
+  // The last day is left out: missing it takes the plan past its finish date.
+  test.each([["NT", ["NT"]], ["Proverbs", [["Proverbs"]]]])(
+    "%s has the missed chapter due the next day",
+    (_, tracks) => {
+      let plan = yearPlan(tracks);
+      for (let d = 0; d < DAYS - 1; d++) {
+        const date = addDays(START, d);
+        const due = getPlanState(plan, date).today.map((c) => c.chapter);
+        if (due.length) expect(todayOf(plan, addDays(date, 1))[0]).toBe(due[0]);
+        plan = read(plan, due, date);
+      }
+    }
+  );
 
   test("a sparse track can have nothing today", () => {
     expect(getPlanState(yearPlan(["NT"]), START).today).toEqual([]);
