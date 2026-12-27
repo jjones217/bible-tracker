@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown, ChevronRight, BookOpen, RotateCcw, Award, LogOut } from "lucide-react";
 import { initializeApp } from "firebase/app";
-import { getDatabase, ref, get, set } from "firebase/database";
+import { getDatabase, ref, get, update } from "firebase/database";
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "firebase/auth";
 
 const firebaseConfig = {
@@ -128,55 +128,15 @@ function initData() {
   return data;
 }
 
+// Loads throw on failure. An empty result means the read worked and nothing is stored.
 async function loadData(userId) {
-  try {
-    const dataRef = ref(database, "users/" + userId + "/reading");
-    const snapshot = await get(dataRef);
-    if (snapshot.exists()) {
-      return snapshot.val();
-    }
-  } catch (e) {
-    console.error("Load failed:", e);
-  }
-  return initData();
+  const snapshot = await get(ref(database, "users/" + userId + "/reading"));
+  return snapshot.exists() ? snapshot.val() : initData();
 }
 
 async function loadChapterTimestamps(userId) {
-  try {
-    const timestampsRef = ref(database, "users/" + userId + "/chapterTimestamps");
-    const snapshot = await get(timestampsRef);
-    if (snapshot.exists()) {
-      return snapshot.val();
-    }
-  } catch (e) {
-    console.error("Load timestamps failed:", e);
-  }
-  return {};
-}
-
-async function saveData(userId, data) {
-  try {
-    const dataRef = ref(database, "users/" + userId + "/reading");
-    await set(dataRef, data);
-  } catch (e) {
-    console.error("Save failed:", e);
-  }
-}
-
-async function saveChapterTimestamp(userId, bookName, chapter) {
-  try {
-    const timestampsRef = ref(database, "users/" + userId + "/chapterTimestamps");
-    const timestamp = new Date().toISOString();
-    const allTimestamps = await loadChapterTimestamps(userId);
-    if (!allTimestamps[bookName]) {
-      allTimestamps[bookName] = {};
-    }
-    allTimestamps[bookName][chapter] = timestamp;
-    await set(timestampsRef, allTimestamps);
-    return timestamp;
-  } catch (e) {
-    console.error("Save timestamp failed:", e);
-  }
+  const snapshot = await get(ref(database, "users/" + userId + "/chapterTimestamps"));
+  return snapshot.exists() ? snapshot.val() : {};
 }
 
 function getBookStats(data, bookName, totalChapters) {
@@ -214,6 +174,25 @@ function formatTimestamp(isoString) {
   if (diffDays < 7) return diffDays + "d ago";
   
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+const statusButtonStyle = {
+  background: "transparent", border: "1px solid " + C.borderAccent, color: C.textMid,
+  borderRadius: 8, padding: "7px 20px", cursor: "pointer", fontSize: 13,
+  fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+};
+
+function StatusScreen({ message, children }) {
+  return (
+    <div style={{
+      minHeight: "100vh", background: C.bg, display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", gap: 20, padding: "0 16px", textAlign: "center",
+      fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+    }}>
+      <div style={{ color: C.accent, fontSize: 18, letterSpacing: 2 }}>{message}</div>
+      {children}
+    </div>
+  );
 }
 
 function SignInScreen() {
@@ -312,61 +291,93 @@ export default function BibleTracker() {
   const [expandedBook, setExpandedBook] = useState(null);
   const [filter, setFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [showReset, setShowReset] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
+
+  // Who is loaded, and their latest counts. Replaced on every load, so anything
+  // still in flight for an earlier session can tell that it is stale.
+  const sessionRef = useRef({ uid: null, data: null });
+
+  const startSession = useCallback((uid) => {
+    const session = { uid, data: null };
+    sessionRef.current = session;
+    setData(null);
+    setChapterTimestamps({});
+    setLoadError(false);
+    setSaveError(false);
+    setShowReset(false);
+    if (!uid) return;
+
+    Promise.all([loadData(uid), loadChapterTimestamps(uid)])
+      .then(([d, ts]) => {
+        if (sessionRef.current !== session) return;
+        session.data = d;
+        setData(d);
+        setChapterTimestamps(ts);
+      })
+      .catch((e) => {
+        console.error("Load failed:", e);
+        if (sessionRef.current === session) setLoadError(true);
+      });
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
-      
-      if (currentUser) {
-        Promise.all([
-          loadData(currentUser.uid), 
-          loadChapterTimestamps(currentUser.uid)
-        ]).then(([d, ts]) => { 
-          setData(d); 
-          setChapterTimestamps(ts);
-          setLoading(false); 
-        });
-      }
+      startSession(currentUser ? currentUser.uid : null);
     });
-    
+
     return () => unsubscribe();
+  }, [startSession]);
+
+  // One multi-path write under the user, so related values succeed or fail together.
+  const save = useCallback((session, updates) => {
+    const failed = (e) => {
+      console.error("Save failed:", e);
+      if (sessionRef.current === session) setSaveError(true);
+    };
+    try {
+      update(ref(database, "users/" + session.uid), updates).catch(failed);
+    } catch (e) {
+      failed(e);
+    }
   }, []);
 
   const updateChapter = useCallback((bookName, chapter, delta) => {
-    if (!user) return;
-    
-    setData((prev) => {
-      const next = { ...prev, [bookName]: { ...prev[bookName] } };
-      const current = next[bookName][chapter] || 0;
-      next[bookName][chapter] = Math.max(0, current + delta);
-      saveData(user.uid, next);
-      
-      if (delta > 0) {
-        saveChapterTimestamp(user.uid, bookName, chapter).then(timestamp => {
-          setChapterTimestamps(prev => ({
-            ...prev,
-            [bookName]: { ...(prev[bookName] || {}), [chapter]: timestamp }
-          }));
-        });
-      }
-      
-      return next;
-    });
-  }, [user]);
+    const session = sessionRef.current;
+    if (!session.data) return;
 
-  const resetAll = async () => {
-    if (!user) return;
-    
-    const fresh = initData();
-    setData(fresh);
-    await saveData(user.uid, fresh);
+    const current = session.data[bookName]?.[chapter] || 0;
+    const count = Math.max(0, current + delta);
+    if (count === current) return;
+
+    session.data = { ...session.data, [bookName]: { ...session.data[bookName], [chapter]: count } };
+    setData(session.data);
+
+    const updates = { ["reading/" + bookName + "/" + chapter]: count };
+    if (delta > 0) {
+      const timestamp = new Date().toISOString();
+      updates["chapterTimestamps/" + bookName + "/" + chapter] = timestamp;
+      setChapterTimestamps((prev) => ({
+        ...prev,
+        [bookName]: { ...prev[bookName], [chapter]: timestamp }
+      }));
+    }
+    save(session, updates);
+  }, [save]);
+
+  const resetAll = () => {
+    const session = sessionRef.current;
+    if (!session.data) return;
+
+    session.data = initData();
+    setData(session.data);
     setChapterTimestamps({});
-    await set(ref(database, "users/" + user.uid + "/chapterTimestamps"), {});
     setShowReset(false);
+    save(session, { reading: session.data, chapterTimestamps: null });
   };
 
   const handleSignOut = async () => {
@@ -378,27 +389,27 @@ export default function BibleTracker() {
   };
 
   if (authLoading) {
-    return (
-      <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <div style={{ color: C.accent, fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif", fontSize: 18, letterSpacing: 2 }}>
-          Loading...
-        </div>
-      </div>
-    );
+    return <StatusScreen message="Loading..." />;
   }
 
   if (!user) {
     return <SignInScreen />;
   }
 
-  if (loading || !data) {
+  if (loadError) {
     return (
-      <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <div style={{ color: C.accent, fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, serif", fontSize: 18, letterSpacing: 2 }}>
-          Loading your data...
+      <StatusScreen message="Couldn't load your data">
+        <div style={{ color: C.textMid, fontSize: 13 }}>Nothing was changed. Check your connection and try again.</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={handleSignOut} style={statusButtonStyle}>Sign out</button>
+          <button onClick={() => startSession(user.uid)} style={statusButtonStyle}>Retry</button>
         </div>
-      </div>
+      </StatusScreen>
     );
+  }
+
+  if (!data) {
+    return <StatusScreen message="Loading your data..." />;
   }
 
   const overall = getOverallStats(data);
@@ -423,6 +434,18 @@ export default function BibleTracker() {
         position: "fixed", inset: 0, pointerEvents: "none", zIndex: 0,
         background: "radial-gradient(ellipse at 20% 50%, rgba(111,207,138,0.04) 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, rgba(45,122,74,0.06) 0%, transparent 50%), radial-gradient(ellipse at 50% 80%, rgba(111,207,138,0.03) 0%, transparent 50%)"
       }} />
+
+      {saveError && (
+        <div role="alert" style={{
+          position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 90, maxWidth: 440, margin: "0 auto",
+          background: "#3a1f1f", border: "1px solid " + C.resetBorder, borderRadius: 10,
+          padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+          boxShadow: "0 4px 24px rgba(0,0,0,0.4)",
+        }}>
+          <span style={{ fontSize: 13, color: C.resetText }}>A change didn&apos;t save. Reload to see what&apos;s stored.</span>
+          <button onClick={() => startSession(user.uid)} style={{ ...statusButtonStyle, color: C.resetText, border: "1px solid " + C.resetBorder }}>Reload</button>
+        </div>
+      )}
 
       <div style={{ position: "relative", zIndex: 1, maxWidth: 680, margin: "0 auto", padding: "24px 16px 40px" }}>
 
