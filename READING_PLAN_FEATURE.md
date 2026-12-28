@@ -58,6 +58,7 @@ The user picks one when creating the plan and can change it later.
 - "Day by day" in the create flow. Fields are name, start date, missed-day option (Shift by default, or Overdue) and the list of days.
 - A day holds any number of chapter ranges from any books, in the order added. Quick fill appends a book's chapter range at a number per day, the last day taking the remainder.
 - Days can be added, removed and moved up or down, and single chapters removed. There is no drag and drop.
+- After a day with chapters is removed, "Day N removed" and an Undo button stay on screen for about 10 seconds. Undo restores the day in place and updates the draft. Only the last removal can be undone, and any other change to the day list ends it. Empty rest days get no undo, and removal isn't confirmed.
 - A duplicate chapter is refused with the day that has it. A range or quick fill with any duplicate adds nothing.
 - Rest days at the end are dropped on creation. Rest days at the start and in the middle stay.
 - A plan needs at least one chapter and can't pass the day limit (3660).

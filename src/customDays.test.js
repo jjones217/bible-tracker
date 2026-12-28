@@ -1,4 +1,7 @@
-import { addRange, quickFill, addDay, removeDay, moveDay, removeChapter, planDays, chapterCount } from "./customDays";
+import {
+  addRange, quickFill, addDay, removeDay, moveDay, removeChapter, planDays, chapterCount,
+  removeWithUndo, canUndo, undoRemoval,
+} from "./customDays";
 import { MAX_DAYS } from "./planEngine";
 
 const R = ["Ruth:1", "Ruth:2", "Ruth:3", "Ruth:4"];
@@ -63,4 +66,39 @@ test("days can be added, removed and moved without changing the original", () =>
 test("rest days are dropped from the end only", () => {
   expect(planDays([[], ["Ruth:1"], [], ["Ruth:2"], [], []])).toEqual([[], ["Ruth:1"], [], ["Ruth:2"]]);
   expect(planDays([[], []])).toEqual([]);
+});
+
+describe("undoing a removed day", () => {
+  const days = [["Ruth:2", "Ruth:1"], ["Jude:1"], [], ["Ruth:3", "John:1"]];
+
+  test.each([["first", 0], ["middle", 1], ["last", 3]])("puts the %s day back as it was", (_, index) => {
+    const { days: after, undo } = removeWithUndo(days, index);
+    expect(after).toHaveLength(3);
+    expect(canUndo(after, undo)).toBe(true);
+    expect(undoRemoval(after, undo)).toEqual(days);
+  });
+
+  test("isn't offered for a rest day", () => {
+    expect(removeWithUndo(days, 2).undo).toBeNull();
+  });
+
+  test.each([
+    ["adding a day", (d) => addDay(d)],
+    ["moving a day", (d) => moveDay(d, 0, 1)],
+    ["removing a chapter", (d) => removeChapter(d, 0, "Ruth:2")],
+    ["adding chapters", (d) => addRange(d, 0, "Jude", 1, 1).days],
+    ["quick fill", (d) => quickFill(d, "Jude", 1, 1, 1).days],
+  ])("is gone after %s", (_, change) => {
+    const { days: after, undo } = removeWithUndo(days, 1);
+    const changed = change(after);
+    expect(canUndo(changed, undo)).toBe(false);
+    expect(undoRemoval(changed, undo)).toBe(changed);
+  });
+
+  test("covers only the last removal", () => {
+    const first = removeWithUndo(days, 0);
+    const second = removeWithUndo(first.days, 0);
+    expect(canUndo(second.days, first.undo)).toBe(false);
+    expect(undoRemoval(second.days, second.undo)).toEqual(first.days);
+  });
 });

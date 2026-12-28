@@ -66,6 +66,20 @@ export function removeDay(days, index) {
   return days.filter((_, i) => i !== index);
 }
 
+// Removes a day and says how to put it back. `undo` is null for a rest day.
+export function removeWithUndo(days, index) {
+  const next = removeDay(days, index);
+  return { days: next, undo: days[index].length ? { index, day: days[index], after: next } : null };
+}
+
+// An undo lasts only while the list is as the removal left it. After any other
+// change, putting the day back could repeat a chapter.
+export const canUndo = (days, undo) => Boolean(undo) && undo.after === days;
+
+export function undoRemoval(days, undo) {
+  return canUndo(days, undo) ? [...days.slice(0, undo.index), undo.day, ...days.slice(undo.index)] : days;
+}
+
 // `by` is -1 to move up, 1 to move down.
 export function moveDay(days, index, by) {
   const to = index + by;

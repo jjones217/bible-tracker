@@ -4,9 +4,12 @@ import { BIBLE_BOOKS } from "./bibleBooks";
 import { createPlan, addDays, MAX_DAYS } from "./planEngine";
 import { Button, MISSED_DAYS, DayReading, cardStyle, labelStyle, inputStyle, chapterLabel, formatDate, formatLongDate } from "./planUi";
 import { NameField, StartField, MissedDaysField, useStartDate, startProblem } from "./planForm";
-import { addRange, quickFill, addDay, removeDay, moveDay, removeChapter, planDays, chapterCount } from "./customDays";
+import {
+  addRange, quickFill, addDay, removeWithUndo, canUndo, undoRemoval, moveDay, removeChapter, planDays, chapterCount,
+} from "./customDays";
 import { browserStorage, emptyDraft, loadDraft, saveDraft, clearDraft, clearCreatedDraft } from "./customDraft";
 
+const UNDO_MS = 10000;
 const OPTIONS = MISSED_DAYS.filter((m) => m.value !== "recalculate");
 const smallButton = { padding: "4px 10px", minWidth: 38 };
 const errorStyle = { fontSize: 13, color: C.resetText, marginTop: 8 };
@@ -137,6 +140,13 @@ function Editor({ initial, userId, today, onCreate, onBack, onCancel }) {
   const [days, setDays] = useState(initial.days);
   const [open, setOpen] = useState(null);
   const [kept, setKept] = useState(true);
+  const [removed, setRemoved] = useState(null);
+
+  useEffect(() => {
+    if (!removed) return undefined;
+    const timer = setTimeout(() => setRemoved(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [removed]);
 
   const draft = useMemo(() => ({ name, startDate: pickedStart, missedDays, days }), [name, pickedStart, missedDays, days]);
   // Nothing is written until something changes, so opening the editor makes no draft.
@@ -172,10 +182,18 @@ function Editor({ initial, userId, today, onCreate, onBack, onCancel }) {
     setOpen((o) => (o === i ? i + by : o === i + by ? i : o));
   }, []);
   const remove = useCallback((i) => {
-    setDays((d) => removeDay(d, i));
+    const result = removeWithUndo(latest.current, i);
+    latest.current = result.days;
+    setDays(result.days);
+    setRemoved(result.undo);
     setOpen((o) => (o === null || o === i ? null : o > i ? o - 1 : o));
   }, []);
   const removeOne = useCallback((i, id) => setDays((d) => removeChapter(d, i, id)), []);
+  const undo = () => {
+    setDays(undoRemoval(days, removed));
+    setOpen((o) => (o !== null && o >= removed.index ? o + 1 : o));
+    setRemoved(null);
+  };
   const append = () => {
     setOpen(days.length);
     setDays(addDay(days));
@@ -195,6 +213,18 @@ function Editor({ initial, userId, today, onCreate, onBack, onCancel }) {
   return (
     <div style={cardStyle}>
       <div style={{ fontSize: 18, color: C.accent, marginBottom: 18 }}>Day by day</div>
+      {/* At the top of the screen, clear of the save notices at the bottom. */}
+      {canUndo(days, removed) && (
+        <div role="status" style={{
+          position: "fixed", top: 12, left: 16, right: 16, maxWidth: 440, margin: "0 auto", zIndex: 95,
+          display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
+          background: C.cardBg, border: "1px solid rgba(111,207,138,0.5)", borderRadius: 10,
+          padding: "10px 16px", boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
+        }}>
+          <span style={{ fontSize: 14, color: C.text }}>Day {removed.index + 1} removed</span>
+          <Button kind="primary" onClick={undo}>Undo</Button>
+        </div>
+      )}
       <NameField value={name} onChange={setName} />
       <StartField value={startDate} today={today} onChange={setStartDate} />
       <MissedDaysField value={missedDays} onChange={setMissedDays} options={OPTIONS} />
