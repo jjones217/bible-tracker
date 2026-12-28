@@ -128,9 +128,9 @@ function PlanDetail({ id, plan, today, actions }) {
 }
 
 // The create flow, the list of plans, or one plan. `screen` says which.
-export default function PlanScreen({ screen, plans, today, actions }) {
+export default function PlanScreen({ screen, userId, plans, today, actions }) {
   if (screen.name === "create") {
-    return <CreatePlan today={today} onCreate={actions.create} onCancel={() => actions.show(null)} />;
+    return <CreatePlan userId={userId} today={today} onCreate={actions.create} onCancel={() => actions.show(null)} />;
   }
 
   const plan = screen.name === "plan" ? plans[screen.id] : null;

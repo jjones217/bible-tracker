@@ -1,23 +1,17 @@
 import { useMemo, useState } from "react";
 import { C } from "./theme";
 import { BIBLE_BOOKS } from "./bibleBooks";
-import { createPlan, getPlanState, addDays, daysBetween } from "./planEngine";
+import { createPlan, getPlanState, addDays, daysBetween, MAX_DAYS } from "./planEngine";
 import {
-  Button, MISSED_DAYS, MAX_DAYS, cardStyle, labelStyle, inputStyle,
+  Button, cardStyle, labelStyle, inputStyle,
   DayReading, isSideBySide, dateProblem, formatDate, formatLongDate,
 } from "./planUi";
 import { PRESETS, presetPlan, presetSummary } from "./presets";
+import { Field, NameField, StartField, MissedDaysField, useStartDate, startProblem } from "./planForm";
+import CustomEditor from "./CustomEditor";
+import { browserStorage, loadDraft } from "./customDraft";
 
 const SCOPES = [["all", "Whole Bible"], ["OT", "Old Testament"], ["NT", "New Testament"], ["books", "Choose books"]];
-
-function Field({ label, children }) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div style={{ ...labelStyle, marginBottom: 8 }}>{label}</div>
-      {children}
-    </div>
-  );
-}
 
 function Choices({ options, value, onChange }) {
   return (
@@ -28,51 +22,6 @@ function Choices({ options, value, onChange }) {
         </Button>
       ))}
     </div>
-  );
-}
-
-// Until a date is picked, the start follows today, even past midnight.
-function useStartDate(today) {
-  const [picked, setStartDate] = useState(null);
-  return [picked ?? today, setStartDate];
-}
-
-function startProblem(startDate, today) {
-  if (dateProblem(startDate)) return "Enter a start date.";
-  return startDate < today ? "The start date has already passed." : null;
-}
-
-function NameField({ value, onChange }) {
-  return (
-    <Field label="Name">
-      <input aria-label="Plan name" value={value} maxLength={60} onChange={(e) => onChange(e.target.value)} style={inputStyle} />
-    </Field>
-  );
-}
-
-function StartField({ value, today, onChange }) {
-  return (
-    <Field label="Start date">
-      <input type="date" aria-label="Start date" value={value} min={today}
-        onChange={(e) => onChange(e.target.value)} style={inputStyle} />
-    </Field>
-  );
-}
-
-function MissedDaysField({ value, onChange }) {
-  return (
-    <Field label="If you miss days">
-      {MISSED_DAYS.map((m) => (
-        <label key={m.value} style={{ display: "flex", gap: 10, marginBottom: 10, cursor: "pointer" }}>
-          <input type="radio" name="missedDays" checked={value === m.value} onChange={() => onChange(m.value)}
-            style={{ width: 18, height: 18, flex: "none", accentColor: C.accentDim }} />
-          <span>
-            <span style={{ display: "block", fontSize: 14, color: C.text }}>{m.label}</span>
-            <span style={{ display: "block", fontSize: 12, color: C.textDim }}>{m.help}</span>
-          </span>
-        </label>
-      ))}
-    </Field>
   );
 }
 
@@ -229,12 +178,13 @@ function Option({ title, detail, onClick }) {
   );
 }
 
-export default function CreatePlan({ today, onCreate, onCancel }) {
-  // null until the user chooses, then "pace" or a preset.
+export default function CreatePlan({ userId, today, onCreate, onCancel }) {
+  // null until the user chooses, then "pace", "custom" or a preset.
   const [choice, setChoice] = useState(null);
   const form = { today, onCreate, onCancel, onBack: () => setChoice(null) };
 
   if (choice === "pace") return <PaceForm {...form} />;
+  if (choice === "custom") return <CustomEditor userId={userId} {...form} />;
   if (choice) return <PresetForm preset={choice} {...form} />;
 
   return (
@@ -244,6 +194,8 @@ export default function CreatePlan({ today, onCreate, onCancel }) {
       {PRESETS.map((p) => <Option key={p.id} title={p.name} detail={describe(p)} onClick={() => setChoice(p)} />)}
       <div style={{ ...labelStyle, margin: "16px 0 8px" }}>Or set it yourself</div>
       <Option title="Your own pace" detail="Choose what to read and how fast." onClick={() => setChoice("pace")} />
+      <Option title="Day by day" onClick={() => setChoice("custom")}
+        detail={loadDraft(browserStorage(), userId) ? "You have an unfinished plan here." : "Assign the chapters to each day."} />
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
         <Button onClick={onCancel}>Cancel</Button>
       </div>

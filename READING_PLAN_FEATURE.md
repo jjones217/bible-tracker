@@ -1,6 +1,6 @@
 # Reading plan feature
 
-Status: agreed design. Steps 1 (save fixes), 2 (scheduling engine), 3 (pace plans) and 4 (presets) are built. Update the checklist at the bottom as steps land.
+Status: agreed design. Steps 1 (save fixes), 2 (scheduling engine), 3 (pace plans), 4 (presets) and 5 (custom plans) are built. Update the checklist at the bottom as steps land.
 
 ## Before you start
 
@@ -52,6 +52,18 @@ The user picks one when creating the plan and can change it later.
 - Overdue's projected finish is the later of the last scheduled date and today.
 - In the full schedule for Recalculate and Shift, finished reading is listed under the date it was completed.
 - A custom plan's number of days comes from `startDate` and `endDate`.
+
+## Custom editor
+
+- "Day by day" in the create flow. Fields are name, start date, missed-day option (Shift by default, or Overdue) and the list of days.
+- A day holds any number of chapter ranges from any books, in the order added. Quick fill appends a book's chapter range at a number per day, the last day taking the remainder.
+- Days can be added, removed and moved up or down, and single chapters removed. There is no drag and drop.
+- A duplicate chapter is refused with the day that has it. A range or quick fill with any duplicate adds nothing.
+- Rest days at the end are dropped on creation. Rest days at the start and in the middle stay.
+- A plan needs at least one chapter and can't pass the day limit (3660).
+- An unfinished draft is kept in `localStorage` per user, and offered to continue or discard. It's cleared when discarded, or when the server confirms the created plan. A draft that can't be read is ignored.
+- Custom plans can't be edited after creation.
+- The list changes are pure functions in `src/customDays.js`, drafts are in `src/customDraft.js` and the screen is `src/CustomEditor.jsx`.
 
 ## Syncing with the tracker
 
@@ -123,6 +135,6 @@ These are existing bugs in `src/App.jsx` on `1.4-Adding-auth`.
 - [x] 2. Scheduling engine in its own file, with tests (add a `test` script; `react-scripts test` is available)
 - [x] 3. Pace plans, tracker sync and the Today card
 - [x] 4. Presets
-- [ ] 5. Custom day-by-day editor
+- [x] 5. Custom day-by-day editor
 
 Do one step per session. Engine tests should cover each missed-day option, a finished day not refilling, a passed finish date, side by side tracks, pause and resume, and plans with more days than chapters.
