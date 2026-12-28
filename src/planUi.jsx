@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { C, FONT } from "./theme";
-import { addDays } from "./planEngine";
+import { addDays, MAX_DAYS } from "./planEngine";
 import { splitChapterId } from "./planSync";
 import { BIBLE_BOOKS } from "./bibleBooks";
 
@@ -11,9 +11,6 @@ export const MISSED_DAYS = [
 ];
 
 export const STATUS_LABELS = { active: "Active", paused: "Paused", finished: "Finished" };
-
-// Longest plan allowed, so a mistyped year can't build millions of days.
-export const MAX_DAYS = 3660;
 
 export function dateProblem(date) {
   return /^20\d\d-\d\d-\d\d$/.test(date) ? null : "Enter a full date.";

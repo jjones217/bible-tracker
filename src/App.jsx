@@ -294,16 +294,21 @@ export default function BibleTracker() {
       console.error("Save failed:", e);
       if (sessionRef.current === session) setSaveError(true);
     };
+    // Resolves to whether the server took it.
     try {
-      update(ref(database, "users/" + session.uid), updates).then(settle, failed);
+      return update(ref(database, "users/" + session.uid), updates).then(
+        () => { settle(); return true; },
+        (e) => { failed(e); return false; }
+      );
     } catch (e) {
       failed(e);
+      return Promise.resolve(false);
     }
   }, []);
 
   // Saves a change worked out by planSync.
   const commit = useCallback((session, result) => {
-    if (result && Object.keys(result.updates).length) save(session, result.updates);
+    return result && Object.keys(result.updates).length ? save(session, result.updates) : Promise.resolve(false);
   }, [save]);
 
   const updateChapter = useCallback((bookName, chapter, delta) => {
@@ -335,10 +340,11 @@ export default function BibleTracker() {
     },
     create: (plan) => {
       const session = sessionRef.current;
-      if (!session.data) return;
+      if (!session.data) return Promise.resolve(false);
       const id = push(ref(database, "users/" + session.uid + "/plans")).key;
-      commit(session, changePlan(session.plans, id, plan, localToday()));
+      const saved = commit(session, changePlan(session.plans, id, plan, localToday()));
       showPlanScreen(null);
+      return saved;
     },
     pause: (id) => editPlan(id, pausePlan),
     resume: (id) => {
@@ -496,7 +502,7 @@ export default function BibleTracker() {
         </div>
 
         {planScreen ? (
-          <PlanScreen screen={planScreen} plans={plans} today={today} actions={planActions} />
+          <PlanScreen screen={planScreen} userId={user.uid} plans={plans} today={today} actions={planActions} />
         ) : (<>
         <div style={{
           background: "linear-gradient(135deg, " + C.cardBg + " 0%, " + C.cardBgAlt + " 100%)",

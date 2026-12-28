@@ -5,6 +5,8 @@ import { BIBLE_BOOKS } from "./bibleBooks";
 
 const MISSED_DAY_OPTIONS = ["recalculate", "shift", "overdue"];
 const DAY_MS = 86400000;
+// Longest plan the create forms allow, so a mistyped year can't build millions of days.
+export const MAX_DAYS = 3660;
 
 // Dates are counted as whole days in UTC, so daylight saving can't skew them.
 function dayNumber(date) {
